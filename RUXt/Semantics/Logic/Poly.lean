@@ -1,11 +1,11 @@
 import RUXt.Semantics.Logic.Basic
 
 /-!
-# Typed subvariants and the triples parametric on them
+# Subvariant arguments and the triples parametric on them
 
-Properties of typed subvariants and of their tuples, the poly program and triple builders, and
-the under-approximate semantics of a triple parametric on typed subvariants read at every tuple
-of symbolic values and every tuple of typed subvariants (`uxTriple_poly`).
+Properties of tuples of subvariant arguments, the poly program and triple builders, and the
+under-approximate semantics of a triple parametric on subvariant arguments read at every tuple
+of symbolic values and of subvariant arguments (`uxTriple_poly`).
 -/
 
 namespace RUXt
@@ -14,22 +14,7 @@ universe u v
 
 /-! ## Properties
 
-### Ownership through a typed subvariant -/
-
-namespace TypedSubvariants
-
-@[simp] theorem get_mk_nil (Λ : Library) (τ : Ty) (i : ℕ) (v : Val) :
-    get ⟨τ, []⟩ Λ i v = (.opaque Λ τ v : Asrt.{u}) := by
-  rw [get]
-  rfl
-
-/-- Reading a subvariant that the list does provide. -/
-theorem get_of_getElem? {ts : TypedSubvariants.{u}} {Λ : Library}
-    {i : ℕ} {s : Val → Asrt.{u}} (h : ts.own[i]? = some s) (v : Val) :
-    ts.get Λ i v = s v := by
-  rw [get, h]
-
-end TypedSubvariants
+### Tuples of subvariant arguments -/
 
 namespace SubvArgs
 
@@ -38,79 +23,28 @@ variable {m n : ℕ}
 /-- Transport a tuple along an equality of arities. -/
 def transport (h : m = n) (S : SubvArgs.{u} m) : SubvArgs.{u} n := h ▸ S
 
-/-- Reading a component off a tuple, by position in its list. -/
-theorem get_eq_getElem {S : SubvArgs.{u} n} {i : ℕ} (h : i < n) :
-    get S i = S.toList[i]'(by rw [TeleArg.toList_length]; exact h) := by
-  rw [get, List.getD_eq_getElem?_getD,
-    List.getElem?_eq_getElem (by rw [TeleArg.toList_length]; exact h), Option.getD_some]
-
-/-- Two tuples with the same components are the same tuple. -/
-theorem ext {S T : SubvArgs.{u} n} (h : ∀ i < n, get S i = get T i) : S = T := by
-  refine TeleArg.toList_injective _ _ (List.ext_getElem (by simp) fun i hi hi' => ?_)
-  rw [TeleArg.toList_length] at hi
-  rw [← get_eq_getElem hi, ← get_eq_getElem hi, h i hi]
-
-@[simp] theorem toList_tys (S : SubvArgs.{u} n) :
-    S.tys.toList = S.toList.map TypedSubvariants.ty :=
-  TeleArg.toList_mapUniform _ S
-
-@[simp] theorem get_tys (S : SubvArgs.{u} n) (i : ℕ) : S.tys.get i = (S.get i).ty := by
-  rw [TyArgs.get, get, toList_tys, List.getD, List.getD, List.getElem?_map]
-  cases S.toList[i]? <;> rfl
-
-/-- The types of the tuple of typed subvariants of a tuple of types are those types. -/
-@[simp] theorem tys_ofTys : ∀ {n : ℕ} (T : TyArgs n), (ofTys.{u} T).tys = T
-  | 0, _ => rfl
-  | _ + 1, ⟨τ, T⟩ => congrArg (Sigma.mk τ) (tys_ofTys T)
-
-/-- Reading a component off the first part of a split tuple (`TeleArg.splitUniform`). -/
-theorem get_splitUniform_left {n m : ℕ} (a : SubvArgs.{u} (n + m)) {j : ℕ}
-    (hj : j < n) : get (a.splitUniform n m).1 j = a.get j :=
-  TeleArg.getD_toList_splitUniform_left default a hj
-
-/-- Reading a component off the second part of a split tuple (`TeleArg.splitUniform`). -/
-theorem get_splitUniform_right {n m : ℕ} (a : SubvArgs.{u} (n + m)) (j : ℕ) :
-    get (a.splitUniform n m).2 j = a.get (n + j) := by
-  simp only [get, TeleArg.toList_splitUniform_right, List.getD_eq_getElem?_getD,
-    List.getElem?_drop]
-
 @[simp] theorem toList_transport (h : m = n) (S : SubvArgs.{u} m) :
     (transport h S).toList = S.toList := TeleArg.toList_transport h S
 
-@[simp] theorem toList_reindex (ρ : ℕ → ℕ) (n : ℕ) (S : SubvArgs.{u} m) :
-    (S.reindex default ρ n).toList = (List.range n).map fun i => S.get (ρ i) :=
-  TeleArg.toList_reindex _ _ _ _
-
-@[simp] theorem get_reindex {ρ : ℕ → ℕ} {n : ℕ} {S : SubvArgs.{u} m} {i : ℕ} (h : i < n) :
-    get (S.reindex default ρ n) i = S.get (ρ i) :=
-  TeleArg.getD_toList_reindex _ _ _ h
-
-/-- Forgetting the assertions commutes with reindexing. -/
-@[simp] theorem tys_reindex (ρ : ℕ → ℕ) (n : ℕ) (S : SubvArgs.{u} m) :
-    SubvArgs.tys (TeleArg.reindex default ρ n S) = S.tys.reindex .unit ρ n := by
-  refine TeleArg.toList_injective _ _ ?_
-  rw [toList_tys, toList_reindex, TyArgs.toList_reindex, List.map_map]
-  exact List.map_congr_left fun i _ => (get_tys S (ρ i)).symm
-
 end SubvArgs
 
-/-! ### Triples parametric on typed subvariants -/
+/-! ### Triples parametric on subvariant arguments -/
 
-/-- The expression a poly program runs at a tuple of symbolic values and a tuple of typed
-subvariants. -/
+/-- The expression a poly program runs at a tuple of symbolic values and a tuple of subvariant
+arguments. -/
 def PolyExpr.at {n : ℕ} {tt : Tele.{u}} (e : PolyExpr n tt) (args : TeleArg tt)
     (S : SubvArgs.{u} n) : Expr :=
   e ((TeleArg.uliftArg args).app S)
 
-/-- The triple parametric on `n` typed subvariants assembled from ordinary functions of the
-symbolic values and of the typed subvariants. -/
+/-- The triple parametric on `n` subvariant arguments assembled from ordinary functions of the
+symbolic values and of the subvariant arguments. -/
 def polyTriple {n : ℕ} {tt : Tele.{u}} (P : TeleArg tt → SubvArgs.{u} n → Asrt.{u})
     (e : TeleArg tt → SubvArgs.{u} n → Expr) (ε : LExit)
     (Q : Val → TeleArg tt → SubvArgs.{u} n → Asrt.{u}) : SymTriple (polyTele.{u} n tt) :=
   ⟨polyAsrt P, polyExpr e, ε, fun r => polyAsrt (Q r)⟩
 
 /-- The assertion a poly assertion built from an ordinary function gives at a tuple of
-symbolic values and a tuple of typed subvariants. -/
+symbolic values and a tuple of subvariant arguments. -/
 @[simp] theorem polyAsrt_at {n : ℕ} {tt : Tele.{u}}
     (F : TeleArg tt → SubvArgs.{u} n → Asrt.{u}) (args : TeleArg tt) (S : SubvArgs.{u} n) :
     (polyAsrt F).at args S = F args S := by
@@ -118,14 +52,14 @@ symbolic values and a tuple of typed subvariants. -/
     TeleArg.snd_append, TeleArg.ulower_uliftArg]
 
 /-- A poly assertion built from an ordinary function, applied to a tuple of the poly
-telescope: the symbolic values and the typed subvariants are read off that tuple. -/
+telescope: the symbolic values and the subvariant arguments are read off that tuple. -/
 @[simp] theorem polyAsrt_apply {n : ℕ} {tt : Tele.{u}}
     (F : TeleArg tt → SubvArgs.{u} n → Asrt.{u}) (a : TeleArg (polyTele.{u} n tt)) :
     polyAsrt F a = F a.fst.ulower a.snd :=
   rfl
 
 /-- The program a poly program built from an ordinary function runs at a tuple of symbolic
-values and a tuple of typed subvariants. -/
+values and a tuple of subvariant arguments. -/
 @[simp] theorem polyExpr_at {n : ℕ} {tt : Tele.{u}}
     (e : TeleArg tt → SubvArgs.{u} n → Expr) (args : TeleArg tt) (S : SubvArgs.{u} n) :
     (polyExpr e).at args S = e args S := by
@@ -133,13 +67,13 @@ values and a tuple of typed subvariants. -/
     TeleArg.ulower_uliftArg]
 
 /-- Every argument tuple of a poly telescope is a tuple of symbolic values followed by a
-tuple of typed subvariants. -/
+tuple of subvariant arguments. -/
 @[simp] theorem polyTele_arg_eq {n : ℕ} {tt : Tele.{u}} (a : TeleArg (polyTele.{u} n tt)) :
     (TeleArg.uliftArg a.fst.ulower).app a.snd = a := by
   rw [TeleArg.uliftArg_ulower, TeleArg.app_fst_snd]
 
-/-- The under-approximate semantics of a triple parametric on typed subvariants holds exactly
-when it holds at every tuple of symbolic values and every tuple of typed subvariants. -/
+/-- The under-approximate semantics of a triple parametric on subvariant arguments holds exactly
+when it holds at every tuple of symbolic values and every tuple of subvariant arguments. -/
 theorem uxTriple_poly {n : ℕ} {tt : Tele.{u}}
     {step : Library → Heap → Expr → Heap → Exit → Prop} {Λ : Library}
     {T : SymTriple.{u} (polyTele.{u} n tt)} :
@@ -156,7 +90,7 @@ theorem uxTriple_poly {n : ℕ} {tt : Tele.{u}}
     rw [← polyTele_arg_eq a] at hQ ⊢
     exact h a.fst.ulower a.snd v h' hQ
 
-/-- The under-approximate semantics of a triple parametric on typed subvariants assembled
+/-- The under-approximate semantics of a triple parametric on subvariant arguments assembled
 from ordinary functions. -/
 theorem uxTriple_polyTriple {n : ℕ} {tt : Tele.{u}}
     {step : Library → Heap → Expr → Heap → Exit → Prop} {Λ : Library}

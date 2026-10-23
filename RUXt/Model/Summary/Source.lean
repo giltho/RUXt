@@ -6,9 +6,8 @@ import RUXt.Model.Logic
 The sources a summary runs (`Source`): symbolic function templates bundled with their shape.
 Also the tools for binding sources in front of an expression: the parameters they contribute
 (`boundParams`), the let-binding of the sources themselves, each followed by the chain
-rebinding its renamed parameters (`Expr.bindSources`), the renaming keeping those parameters
-apart (`PVar.freshen`, `maxNameLen`), and the sharing of a block of typed subvariants among
-bound sources (`Source.dropSubvArgs`).
+rebinding its renamed parameters (`Expr.bindSources`), and the renaming keeping those parameters
+apart (`PVar.freshen`, `maxNameLen`).
 -/
 
 namespace RUXt
@@ -53,13 +52,6 @@ def ren (s : Source) (osel : List TyIdx) (base : ℕ) : TyIdx → TyIdx :=
 
 /-- The number of parameters of a source carrying the type parameter `i`. -/
 def paramCount (s : Source) (i : TyIdx) : ℕ := s.fn.paramCons.count (.param i)
-
-/-- The number of parameters of a source carrying a type parameter `k` that the selection
-`osel` sends to `j`. -/
-def selCount (s : Source) (osel : List TyIdx) (j : TyIdx) : ℕ :=
-  s.fn.paramCons.countP fun
-    | .param k => osel[k]? == some j
-    | _ => false
 
 end Source
 
@@ -113,13 +105,5 @@ def Expr.bindSources (m : ℕ) {N : ℕ} (types : TyArgs N) (body : Expr)
     let body := body.bindSources m types params.tail srcs F args.snd
     -- Bind the head source to its variable
     .letIn (.named var) e body
-
-/-- The typed subvariants `S` with, for each component `j`, the subvariants of the parameters of
-`s` carrying a type parameter `osel` sends to `j` removed (`Source.selCount`): the subvariants
-left to the sources bound after `s`. -/
-def Source.dropSubvArgs (s : Source) {n : ℕ}
-    (S : SubvArgs.{0} n) (osel : List TyIdx) : SubvArgs.{0} n :=
-  .ofListPad default n ((List.range n).map fun j =>
-    ⟨(S.get j).ty, (S.get j).own.drop (s.selCount osel j)⟩)
 
 end RUXt

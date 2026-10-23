@@ -19,36 +19,23 @@ called on `l₂` again, whose first `load` reads a freed cell: a use-after-free.
 /-! ### Iteration 1: `box` -/
 
 /-- Picks for `box`: the identity summary for the type parameter. -/
-def ςsBox : Picks := [(.param 0, Summary.id boxLib)]
+def ςsBox : Picks := [(.param 0, Summary.id)]
 
 /-- Simplified postcondition of `box`: a box `l` holding the input value, which owns its
-resources through the typed subvariant supplied for the type parameter. -/
-def boxSubv : boxDecl.Subvariant ςsBox :=
-  fun r ⟨v, ts, _⟩ => .ex fun l =>
-    ⌞ r = .loc l ⌟ ∗ (l ↦ v.down ∗ ts.get boxLib 0 v.down)
-
-/-- `boxSubv` only reads the typed subvariant supplied for its type parameter at rank `0`. -/
-theorem boxSubv_at_congr (r : Val) (args : TeleArg (ςsBox.teleOf.app (.uniform Val ςsBox.valArity)))
-    (S T : SubvArgs.{0} (boxDecl.arity + ςsBox.freeArity))
-    (hST : ∀ w, (S.get 0).get boxLib 0 w = (T.get 0).get boxLib 0 w) :
-    (boxSubv r).at args S = (boxSubv r).at args T := by
-  obtain ⟨s, ⟨⟩⟩ := S
-  obtain ⟨t, ⟨⟩⟩ := T
-  obtain ⟨v, ⟨⟩⟩ := args
-  have hst : s.get boxLib 0 v = t.get boxLib 0 v := hST v
-  show (Asrt.ex fun l => ⌞ r = .loc l ⌟ ∗ (l ↦ v ∗ s.get boxLib 0 v))
-    = Asrt.ex fun l => ⌞ r = .loc l ⌟ ∗ (l ↦ v ∗ t.get boxLib 0 v)
-  rw [hst]
+resources through the subvariant argument supplied for it. -/
+def boxSubv : boxDecl.Subvariant ςsBox where
+  asrt := fun r ⟨v, s, _⟩ => .ex fun l =>
+    ⌞ r = .loc l ⌟ ∗ (l ↦ v.down ∗ s v.down)
 
 /-- The postcondition obtained from executing the `box` function. -/
 def boxPost : ςsBox.DerivedPost 1 :=
-  fun r ⟨v, rv, ts, _⟩ =>
+  fun r ⟨v, rv, _, s, _⟩ =>
     ⌞ rv.down = v.down ⌟ ∗
-      (.ex fun l => ⌞ r = .loc l ⌟ ∗ (l ↦ rv.down ∗ ts.get boxLib 0 v.down))
+      (.ex fun l => ⌞ r = .loc l ⌟ ∗ (l ↦ rv.down ∗ s v.down))
 
 theorem boxPost_simplifiesTo : boxPost.SimplifiesTo semSolver boxSubv :=
   semSolver_simplifiesTo.mpr <| by
-    rintro r ⟨v, ⟨⟩⟩ ⟨ts, ⟨⟩⟩ h
+    rintro r ⟨v, ⟨⟩⟩ _ ⟨s, ⟨⟩⟩ h
     constructor
     · rintro ⟨l, hh⟩
       exact ⟨⟨v, PUnit.unit⟩, hPure_star_intro rfl ⟨l, hh⟩⟩
@@ -58,33 +45,16 @@ theorem boxPost_simplifiesTo : boxPost.SimplifiesTo semSolver boxSubv :=
       exact (hPure_star_elim hh).2
 
 def boxSumm : Summary := boxDecl.summary "box" ςsBox boxSubv
-def boxCtx : SummCtx := SummCtx.update (SummCtx.base boxLib) .boxT boxSumm
+def boxCtx : SummCtx := SummCtx.update (SummCtx.base) .boxT boxSumm
 
-theorem tryRefute_box : boxLib.TryRefute risl semSolver (SummCtx.base boxLib) (.inl (.boxT, boxSumm)) := by
+theorem tryRefute_box : boxLib.TryRefute risl semSolver (SummCtx.base) (.inl (.boxT, boxSumm)) := by
   refine ⟨"box", boxDecl, boxLib_box, rfl, ςsBox, ⟨by decide, ?summIncl⟩,
-    .lok, boxPost, ?derivPost, boxSubv, boxPost_simplifiesTo,
-    ?satPost, rfl, rfl⟩
+    .lok, boxPost, ?derivPost, boxSubv, boxPost_simplifiesTo, rfl, rfl⟩
   case summIncl =>
     rintro ⟨τ, ς⟩ h
     simp only [ςsBox, List.mem_singleton, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     simp [SummCtx.base, SummCtx.update, SummCtx.MemTy]
-  case satPost =>
-    refine (semSolver_sat_owned_symAsrt (ς := boxDecl.summary "box" ςsBox boxSubv)).mpr ?_
-    -- The postcondition is satisfiable at the placeholder typed subvariant and the unit
-    -- input value, which owns an inhabitant of it in the empty state.
-    have hown : HProp (∅ : Heap) ((default : TypedSubvariants.{0}).get boxLib 0 Val.unit) :=
-      hProp_empty_get_default boxLib 0
-    obtain ⟨b, hb⟩ := exists_fresh_block
-      (hProp_opaque_finite (hProp_empty_opaque_unit.{0} boxLib))
-    have hdisj : blockOf b Val.unit ##ₘ (∅ : Heap) :=
-      PFun.disjoint_insert_left.mpr ⟨hb, PFun.disjoint_empty_left ∅⟩
-    refine ⟨⟨Val.unit, PUnit.unit⟩, ⟨Ty.unit, PUnit.unit⟩, .loc (b, 0),
-      blockOf b Val.unit ∪ ∅, ?_⟩
-    rw [FunDecl.hProp_summary_ownedAt boxDecl "box" ςsBox boxSubv]
-    exact ⟨(b, 0), ∅, blockOf b Val.unit ∪ ∅,
-      (PFun.empty_union _).symm, PFun.disjoint_empty_left _, ⟨rfl, rfl⟩,
-      blockOf b Val.unit, ∅, rfl, hdisj, hProp_blockOf b Val.unit, hown⟩
   case derivPost =>
     refine ⟨SpecCtx.fromPicks ςsBox "box" boxDecl.arity .lok boxPost,
       ⟨.update (φ := boxDecl) (tys := ςsBox.callTyArgs 1) (vals := ςsBox.callValArgs 1)
@@ -93,22 +63,22 @@ theorem tryRefute_box : boxLib.TryRefute risl semSolver (SummCtx.base boxLib) (.
       exact wfSpec_mergeCall ςsBox "box" boxDecl.arity .lok boxPost
         (by simp [SpecCtx.update_apply])
     case bodyTriple =>
-      refine .cons (tt := ςsBox.callTele 1) (tt' := ςsBox.callTele 1) id
+      refine .cons (tt := ςsBox.derivedTele 1) (tt' := ςsBox.derivedTele 1) id
         (fun _ => List.Subset.refl _) ?pre ?post (fun _ => rfl)
-        (.ex (tt := ςsBox.callTele 1) (X := Loc)
+        (.ex (tt := ςsBox.derivedTele 1) (X := Loc)
           (e := fun ⟨_, rv, _, _⟩ => Expr.letIn (.named "l") (.alloc (.int 1))
             (.letIn .anon (.store (.var "l") (.val rv.down)) (.var "l")))
           (.ex (tt := bTele) (X := Loc)
             (e := fun ⟨_, _, rv, _, _⟩ => Expr.letIn (.named "l") (.alloc (.int 1))
               (.letIn .anon (.store (.var "l") (.val rv.down)) (.var "l")))
-            (wfSpec_alloc_store fun _ _ v rv ts => ⌞ rv = v ⌟ ∗ ts.get boxLib 0 v)))
+            (wfSpec_alloc_store fun _ _ v rv _ s => ⌞ rv = v ⌟ ∗ s v)))
       case pre =>
-        rintro ⟨v, rv, ts, ⟨⟩⟩ h ⟨l₁, l₂, hh⟩
+        rintro ⟨v, rv, T, s, ⟨⟩⟩ h ⟨l₁, l₂, hh⟩
         simp only [polyAsrt_apply, Picks.mergeOwned, ςsBox, Picks.merge_cons, hProp_star,
           Summary.id_ownedAt]
         exact hh
       case post =>
-        rintro r ⟨v, rv, ts, ⟨⟩⟩ h hh
+        rintro r ⟨v, rv, T, s, ⟨⟩⟩ h hh
         obtain ⟨hrv, hh⟩ := hPure_star_elim hh
         obtain ⟨l, hh⟩ := hh
         obtain ⟨hr, hh⟩ := hPure_star_elim hh
@@ -123,33 +93,19 @@ theorem tryRefute_box : boxLib.TryRefute risl semSolver (SummCtx.base boxLib) (.
 def ςsRebox : Picks := [(.boxT, boxSumm)]
 
 /-- Simplified postcondition of `rebox`: a box `l₂` pointing at the box `l₁` of the input. -/
-def reboxSubv : reboxDecl.Subvariant ςsRebox :=
-  fun r ⟨v, ts, _⟩ => .ex fun l₁ => .ex fun l₂ =>
-    ⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₁ ∗ (l₁ ↦ v.down ∗ ts.get boxLib 0 v.down))
-
-/-- `reboxSubv` only reads the typed subvariant supplied for its type parameter at rank `0`. -/
-theorem reboxSubv_at_congr (r : Val)
-    (args : TeleArg (ςsRebox.teleOf.app (.uniform Val ςsRebox.valArity)))
-    (S T : SubvArgs.{0} (reboxDecl.arity + ςsRebox.freeArity))
-    (hST : ∀ w, (S.get 0).get boxLib 0 w = (T.get 0).get boxLib 0 w) :
-    (reboxSubv r).at args S = (reboxSubv r).at args T := by
-  obtain ⟨s, ⟨⟩⟩ := S
-  obtain ⟨t, ⟨⟩⟩ := T
-  obtain ⟨v, ⟨⟩⟩ := args
-  have hst : s.get boxLib 0 v = t.get boxLib 0 v := hST v
-  show (Asrt.ex fun l₁ => Asrt.ex fun l₂ => ⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₁ ∗ (l₁ ↦ v ∗ s.get boxLib 0 v)))
-    = Asrt.ex fun l₁ => Asrt.ex fun l₂ => ⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₁ ∗ (l₁ ↦ v ∗ t.get boxLib 0 v))
-  rw [hst]
+def reboxSubv : reboxDecl.Subvariant ςsRebox where
+  asrt := fun r ⟨v, s, _⟩ => .ex fun l₁ => .ex fun l₂ =>
+    ⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₁ ∗ (l₁ ↦ v.down ∗ s v.down))
 
 /-- The postcondition obtained from executing the `rebox` function. -/
 def reboxPost : ςsRebox.DerivedPost 1 :=
-  fun r ⟨v, rv, ts, _⟩ => .ex fun l₁ => .ex fun l₂ =>
-    (⌞ rv.down = .loc l₁ ⌟ ∗ (l₁ ↦ v.down ∗ ts.get boxLib 0 v.down)) ∗
+  fun r ⟨v, rv, _, s, _⟩ => .ex fun l₁ => .ex fun l₂ =>
+    (⌞ rv.down = .loc l₁ ⌟ ∗ (l₁ ↦ v.down ∗ s v.down)) ∗
       (⌞ r = .loc l₂ ⌟ ∗ l₂ ↦ rv.down)
 
 theorem reboxPost_simplifiesTo : reboxPost.SimplifiesTo semSolver reboxSubv :=
   semSolver_simplifiesTo.mpr <| by
-    rintro r ⟨v, ⟨⟩⟩ ⟨ts, ⟨⟩⟩ h
+    rintro r ⟨v, ⟨⟩⟩ _ ⟨s, ⟨⟩⟩ h
     constructor
     · rintro ⟨l₁, l₂, hh⟩
       obtain ⟨hr, hh⟩ := hPure_star_elim hh
@@ -168,35 +124,12 @@ def reboxCtx : SummCtx := SummCtx.update boxCtx .boxT reboxSumm
 
 theorem tryRefute_rebox : boxLib.TryRefute risl semSolver boxCtx (.inl (.boxT, reboxSumm)) := by
   refine ⟨"rebox", reboxDecl, boxLib_rebox, rfl, ςsRebox, ⟨by decide, ?summIncl⟩,
-    .lok, reboxPost, ?derivPost, reboxSubv, reboxPost_simplifiesTo,
-    ?satPost, rfl, rfl⟩
+    .lok, reboxPost, ?derivPost, reboxSubv, reboxPost_simplifiesTo, rfl, rfl⟩
   case summIncl =>
     rintro ⟨τ, ς⟩ h
     simp only [ςsRebox, List.mem_singleton, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     simp [boxCtx, SummCtx.update, SummCtx.MemTy]
-  case satPost =>
-    refine (semSolver_sat_owned_symAsrt (ς := reboxDecl.summary "rebox" ςsRebox reboxSubv)).mpr ?_
-    -- The postcondition is satisfiable at the placeholder typed subvariant and the unit
-    -- input value, which owns an inhabitant of it in the empty state.
-    have hown : HProp (∅ : Heap) ((default : TypedSubvariants.{0}).get boxLib 0 Val.unit) :=
-      hProp_empty_get_default boxLib 0
-    obtain ⟨b₁, b₂, hne, hb₁, hb₂⟩ := exists_two_fresh_blocks
-      (hProp_opaque_finite (hProp_empty_opaque_unit.{0} boxLib))
-    have hd₁ : blockOf b₁ Val.unit ##ₘ (∅ : Heap) :=
-      PFun.disjoint_insert_left.mpr ⟨hb₁, PFun.disjoint_empty_left ∅⟩
-    have hd₂ : blockOf b₂ (.loc (b₁, 0)) ##ₘ (blockOf b₁ Val.unit ∪ ∅) :=
-      PFun.disjoint_union_right.mpr
-        ⟨PFun.disjoint_insert_left.mpr
-            ⟨by simp [blockOf, PFun.singleton, Ne.symm hne], PFun.disjoint_empty_left _⟩,
-          PFun.disjoint_insert_left.mpr ⟨hb₂, PFun.disjoint_empty_left ∅⟩⟩
-    refine ⟨⟨Val.unit, PUnit.unit⟩, ⟨Ty.unit, PUnit.unit⟩, .loc (b₂, 0),
-      blockOf b₂ (.loc (b₁, 0)) ∪ (blockOf b₁ Val.unit ∪ ∅), ?_⟩
-    rw [FunDecl.hProp_summary_ownedAt reboxDecl "rebox" ςsRebox reboxSubv]
-    exact ⟨(b₁, 0), (b₂, 0), ∅, _, (PFun.empty_union _).symm, PFun.disjoint_empty_left _,
-      ⟨rfl, rfl⟩, blockOf b₂ (.loc (b₁, 0)), blockOf b₁ Val.unit ∪ ∅, rfl, hd₂,
-      hProp_blockOf b₂ (.loc (b₁, 0)), blockOf b₁ Val.unit, ∅, rfl, hd₁,
-      hProp_blockOf b₁ Val.unit, hown⟩
   case derivPost =>
     refine ⟨SpecCtx.fromPicks ςsRebox "rebox" reboxDecl.arity .lok reboxPost,
       ⟨.update (φ := reboxDecl) (tys := ςsRebox.callTyArgs 1)
@@ -206,25 +139,23 @@ theorem tryRefute_rebox : boxLib.TryRefute risl semSolver boxCtx (.inl (.boxT, r
       exact wfSpec_mergeCall ςsRebox "rebox" reboxDecl.arity .lok reboxPost
         (by simp [SpecCtx.update_apply])
     case bodyTriple =>
-      refine .cons (tt := ςsRebox.callTele 1) (tt' := ςsRebox.callTele 1) id
+      refine .cons (tt := ςsRebox.derivedTele 1) (tt' := ςsRebox.derivedTele 1) id
         (fun _ => List.Subset.refl _) ?pre (fun _ _ _ hh => hh) (fun _ => rfl)
-        (.ex (tt := ςsRebox.callTele 1) (X := Loc)
+        (.ex (tt := ςsRebox.derivedTele 1) (X := Loc)
           (e := fun ⟨_, rv, _, _⟩ => Expr.letIn (.named "l") (.alloc (.int 1))
             (.letIn .anon (.store (.var "l") (.val rv.down)) (.var "l")))
           (.ex (tt := bTele) (X := Loc)
             (e := fun ⟨_, _, rv, _, _⟩ => Expr.letIn (.named "l") (.alloc (.int 1))
               (.letIn .anon (.store (.var "l") (.val rv.down)) (.var "l")))
-            (wfSpec_alloc_store fun _ l₁ v rv ts =>
-              ⌞ rv = .loc l₁ ⌟ ∗ (l₁ ↦ v ∗ ts.get boxLib 0 v))))
+            (wfSpec_alloc_store fun _ l₁ v rv _ s =>
+              ⌞ rv = .loc l₁ ⌟ ∗ (l₁ ↦ v ∗ s v))))
       case pre =>
-        rintro ⟨v, rv, ts, ⟨⟩⟩ h ⟨l₁, _l₂, hh⟩
+        rintro ⟨v, rv, T, s, ⟨⟩⟩ h ⟨l₁, _l₂, hh⟩
         simp only [polyAsrt_apply, Picks.mergeOwned, ςsRebox, Picks.merge_cons,
           boxSumm]
         refine (hProp_star_congr_left fun _ =>
           FunDecl.hProp_summary_ownedAt boxDecl "box" ςsBox boxSubv _ _ _).mpr ?_
-        rw [boxSubv_at_congr (T := ⟨ts, PUnit.unit⟩)]
-        · exact hProp_star_emp_intro ⟨l₁, hProp_star_emp_elim hh⟩
-        · exact fun w => by rw [Picks.headSubvs_get_param _ _ _ _ (by decide) (by decide)]; rfl
+        exact hProp_star_emp_intro ⟨l₁, hProp_star_emp_elim hh⟩
 
 /-! ### Iteration 3: `cycle` -/
 
@@ -233,32 +164,18 @@ def ςsCycle : Picks := [(.boxT, reboxSumm)]
 
 /-- Simplified postcondition of `cycle`: the head cell of the box has been overwritten with
 the head pointer itself, so that it points at itself. -/
-def cycleSubv : cycleDecl.Subvariant ςsCycle :=
-  fun r ⟨v, ts, _⟩ => .ex fun l₁ => .ex fun l₂ =>
-    ⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₂ ∗ (l₁ ↦ v.down ∗ ts.get boxLib 0 v.down))
-
-/-- `cycleSubv` only reads the typed subvariant supplied for its type parameter at rank `0`. -/
-theorem cycleSubv_at_congr (r : Val)
-    (args : TeleArg (ςsCycle.teleOf.app (.uniform Val ςsCycle.valArity)))
-    (S T : SubvArgs.{0} (cycleDecl.arity + ςsCycle.freeArity))
-    (hST : ∀ w, (S.get 0).get boxLib 0 w = (T.get 0).get boxLib 0 w) :
-    (cycleSubv r).at args S = (cycleSubv r).at args T := by
-  obtain ⟨s, ⟨⟩⟩ := S
-  obtain ⟨t, ⟨⟩⟩ := T
-  obtain ⟨v, ⟨⟩⟩ := args
-  have hst : s.get boxLib 0 v = t.get boxLib 0 v := hST v
-  show (Asrt.ex fun l₁ => Asrt.ex fun l₂ => ⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₂ ∗ (l₁ ↦ v ∗ s.get boxLib 0 v)))
-    = Asrt.ex fun l₁ => Asrt.ex fun l₂ => ⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₂ ∗ (l₁ ↦ v ∗ t.get boxLib 0 v))
-  rw [hst]
+def cycleSubv : cycleDecl.Subvariant ςsCycle where
+  asrt := fun r ⟨v, s, _⟩ => .ex fun l₁ => .ex fun l₂ =>
+    ⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₂ ∗ (l₁ ↦ v.down ∗ s v.down))
 
 /-- The postcondition obtained from executing the `cycle` function. -/
 def cyclePost : ςsCycle.DerivedPost 1 :=
-  fun r ⟨v, rv, ts, _⟩ => .ex fun l₁ => .ex fun l₂ => ⌞ rv.down = .loc l₂ ⌟ ∗
-    (⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₂ ∗ (l₁ ↦ v.down ∗ ts.get boxLib 0 v.down)))
+  fun r ⟨v, rv, _, s, _⟩ => .ex fun l₁ => .ex fun l₂ => ⌞ rv.down = .loc l₂ ⌟ ∗
+    (⌞ r = .loc l₂ ⌟ ∗ (l₂ ↦ .loc l₂ ∗ (l₁ ↦ v.down ∗ s v.down)))
 
 theorem cyclePost_simplifiesTo : cyclePost.SimplifiesTo semSolver cycleSubv :=
   semSolver_simplifiesTo.mpr <| by
-    rintro r ⟨v, ⟨⟩⟩ ⟨ts, ⟨⟩⟩ h
+    rintro r ⟨v, ⟨⟩⟩ _ ⟨s, ⟨⟩⟩ h
     constructor
     · rintro ⟨l₁, l₂, hh⟩
       exact ⟨⟨.loc l₂, PUnit.unit⟩, l₁, l₂, hPure_star_intro rfl hh⟩
@@ -271,43 +188,43 @@ def cycleCtx : SummCtx := SummCtx.update reboxCtx .boxT cycleSumm
 /-- The RISL derivation for the body of `cycle`: it overwrites the contents of the head cell
 `l₂` with the head pointer `l₂` itself and returns it, leaving the second cell `l₁` of the
 chain untouched.  The resources the input value owns are abstracted into `A`. -/
-theorem wfSpec_cycleBody (A : Val → TypedSubvariants.{0} → Asrt.{0}) :
+theorem wfSpec_cycleBody (A : Val → (Val → Asrt.{0}) → Asrt.{0}) :
     (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val)
-        (rv : Lifted.{1} Val) (ts : TypedSubvariants.{0}),
-      ⌈ (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₁.down ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ∗ .emp ⌉
+        (rv : Lifted.{1} Val) (_T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₁.down ∗ (l₁.down ↦ v.down ∗ A v.down s))) ∗ .emp ⌉
       (Expr.letIn .anon (.store (.val rv.down) (.val rv.down)) (.pure (.val rv.down)))
       ⌈ .lok : λₗ r, ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ r = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉ := by
+          (⌞ r = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉ := by
   -- overwrite the contents of the head cell with the head pointer
   have Dstore : (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val)
-        (rv : Lifted.{1} Val) (ts : TypedSubvariants.{0}),
-      ⌈ (l₁.down ↦ v.down ∗ A v.down ts) ∗
+        (rv : Lifted.{1} Val) (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ (l₁.down ↦ v.down ∗ A v.down s) ∗
           (⌞ rv.down = .loc l₂.down ⌟ ∗ l₂.down ↦ .loc l₁.down) ⌉
       (Expr.store (.val rv.down) (.val rv.down))
-      ⌈ .lok : λₗ r, (l₁.down ↦ v.down ∗ A v.down ts) ∗
+      ⌈ .lok : λₗ r, (l₁.down ↦ v.down ∗ A v.down s) ∗
           (⌞ rv.down = .loc l₂.down ⌟ ∗ (⌞ r = .unit ⌟ ∗ l₂.down ↦ rv.down)) ⌉ :=
     .frame (tt := bTele₂)
-      (R := fun ⟨_, l₁, v, _, ts, _⟩ => l₁.down ↦ v.down ∗ A v.down ts)
+      (R := fun ⟨_, l₁, v, _, T, s, _⟩ => l₁.down ↦ v.down ∗ A v.down s)
       (.reindex (tt := [tele (_ : Lifted.{1} Val) (_ : Lifted.{1} Loc) (_ : Lifted.{1} Val)
           (_ : Lifted.{1} Val)]) (tt' := bTele₂)
         (fun ⟨l₂, l₁, _, rv, _, _⟩ => ⟨rv, l₂, rv, .up (.loc l₁.down), PUnit.unit⟩) .store)
   -- return the (now self-referential) box
   have Dret : (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val)
-        (rv : Lifted.{1} Val) (ts : TypedSubvariants.{0}),
-      ⌈ (l₁.down ↦ v.down ∗ A v.down ts) ∗
+        (rv : Lifted.{1} Val) (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ (l₁.down ↦ v.down ∗ A v.down s) ∗
           (⌞ rv.down = .loc l₂.down ⌟ ∗ (⌞ Val.unit = .unit ⌟ ∗ l₂.down ↦ rv.down)) ⌉
       (Expr.pure (.val rv.down))
       ⌈ .lok : λₗ r, ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ r = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉ := by
+          (⌞ r = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉ := by
     refine .cons (tt := bTele₂) id (fun _ => List.Subset.refl _) ?pre ?post (fun _ => rfl)
       (.frame (tt := bTele₂)
-        (R := fun ⟨l₂, l₁, v, rv, ts, _⟩ => (l₁.down ↦ v.down ∗ A v.down ts) ∗
+        (R := fun ⟨l₂, l₁, v, rv, T, s, _⟩ => (l₁.down ↦ v.down ∗ A v.down s) ∗
           (⌞ rv.down = .loc l₂.down ⌟ ∗ (⌞ Val.unit = .unit ⌟ ∗ l₂.down ↦ rv.down)))
         (.reindex (tt := [tele (_ : Lifted.{1} Pure)]) (tt' := bTele₂)
           (fun ⟨_, _, _, rv, _, _⟩ => ⟨.up (Pure.val rv.down), PUnit.unit⟩) .pure))
     case pre => exact fun _ _ hh => hProp_star_emp_elim hh
     case post =>
-      rintro r ⟨l₂, l₁, v, ⟨rv⟩, ts, ⟨⟩⟩ h hh
+      rintro r ⟨l₂, l₁, v, ⟨rv⟩, T, s, ⟨⟩⟩ h hh
       obtain ⟨hrv, hh⟩ := hPure_star_elim hh
       obtain ⟨hr, hh⟩ := hPure_star_elim hh
       obtain ⟨h₂, h₁, hop, rfl, d21, d2o, d1o, hpt₂, hpt₁, hopP⟩ := hProp_star_star_elim hh
@@ -327,7 +244,7 @@ theorem wfSpec_cycleBody (A : Val → TypedSubvariants.{0} → Asrt.{0}) :
       (e₂ := fun ⟨_, _, _, rv, _, _⟩ => Expr.pure (.val rv.down))
       Dstore Dret)
   case pre =>
-    rintro ⟨l₂, l₁, v, rv, ts⟩ h hh
+    rintro ⟨l₂, l₁, v, rv, T, s⟩ h hh
     obtain ⟨ha, h₂, rfl, d, hA, hrest⟩ := hh
     obtain ⟨hrv, hpt₂⟩ := hPure_star_elim hrest
     obtain ⟨h₁, hop, rfl, d1o, hpt₁, hopP⟩ := hA
@@ -338,35 +255,12 @@ theorem wfSpec_cycleBody (A : Val → TypedSubvariants.{0} → Asrt.{0}) :
 
 theorem tryRefute_cycle : boxLib.TryRefute risl semSolver reboxCtx (.inl (.boxT, cycleSumm)) := by
   refine ⟨"cycle", cycleDecl, boxLib_cycle, rfl, ςsCycle, ⟨by decide, ?summIncl⟩,
-    .lok, cyclePost, ?derivPost, cycleSubv, cyclePost_simplifiesTo,
-    ?satPost, rfl, rfl⟩
+    .lok, cyclePost, ?derivPost, cycleSubv, cyclePost_simplifiesTo, rfl, rfl⟩
   case summIncl =>
     rintro ⟨τ, ς⟩ h
     simp only [ςsCycle, List.mem_singleton, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     simp [reboxCtx, SummCtx.update, SummCtx.MemTy]
-  case satPost =>
-    refine (semSolver_sat_owned_symAsrt (ς := cycleDecl.summary "cycle" ςsCycle cycleSubv)).mpr ?_
-    -- The postcondition is satisfiable at the placeholder typed subvariant and the unit
-    -- input value, which owns an inhabitant of it in the empty state.
-    have hown : HProp (∅ : Heap) ((default : TypedSubvariants.{0}).get boxLib 0 Val.unit) :=
-      hProp_empty_get_default boxLib 0
-    obtain ⟨b₁, b₂, hne, hb₁, hb₂⟩ := exists_two_fresh_blocks
-      (hProp_opaque_finite (hProp_empty_opaque_unit.{0} boxLib))
-    have hd₁ : blockOf b₁ Val.unit ##ₘ (∅ : Heap) :=
-      PFun.disjoint_insert_left.mpr ⟨hb₁, PFun.disjoint_empty_left ∅⟩
-    have hd₂ : blockOf b₂ (.loc (b₂, 0)) ##ₘ (blockOf b₁ Val.unit ∪ ∅) :=
-      PFun.disjoint_union_right.mpr
-        ⟨PFun.disjoint_insert_left.mpr
-            ⟨by simp [blockOf, PFun.singleton, Ne.symm hne], PFun.disjoint_empty_left _⟩,
-          PFun.disjoint_insert_left.mpr ⟨hb₂, PFun.disjoint_empty_left ∅⟩⟩
-    refine ⟨⟨Val.unit, PUnit.unit⟩, ⟨Ty.unit, PUnit.unit⟩, .loc (b₂, 0),
-      blockOf b₂ (.loc (b₂, 0)) ∪ (blockOf b₁ Val.unit ∪ ∅), ?_⟩
-    rw [FunDecl.hProp_summary_ownedAt cycleDecl "cycle" ςsCycle cycleSubv]
-    exact ⟨(b₁, 0), (b₂, 0), ∅, _, (PFun.empty_union _).symm, PFun.disjoint_empty_left _,
-      ⟨rfl, rfl⟩, blockOf b₂ (.loc (b₂, 0)), blockOf b₁ Val.unit ∪ ∅, rfl, hd₂,
-      hProp_blockOf b₂ (.loc (b₂, 0)), blockOf b₁ Val.unit, ∅, rfl, hd₁,
-      hProp_blockOf b₁ Val.unit, hown⟩
   case derivPost =>
     refine ⟨SpecCtx.fromPicks ςsCycle "cycle" cycleDecl.arity .lok cyclePost,
       ⟨.update (φ := cycleDecl) (tys := ςsCycle.callTyArgs 1)
@@ -376,25 +270,23 @@ theorem tryRefute_cycle : boxLib.TryRefute risl semSolver reboxCtx (.inl (.boxT,
       exact wfSpec_mergeCall ςsCycle "cycle" cycleDecl.arity .lok cyclePost
         (by simp [SpecCtx.update_apply])
     case bodyTriple =>
-      refine .cons (tt := ςsCycle.callTele 1) (tt' := ςsCycle.callTele 1) id
+      refine .cons (tt := ςsCycle.derivedTele 1) (tt' := ςsCycle.derivedTele 1) id
         (fun _ => List.Subset.refl _) ?pre (fun _ _ _ hh => hh) (fun _ => rfl)
-        (.ex (tt := ςsCycle.callTele 1) (X := Loc)
+        (.ex (tt := ςsCycle.derivedTele 1) (X := Loc)
           (e := fun ⟨_, rv, _, _⟩ => Expr.letIn .anon
             (.store (.val rv.down) (.val rv.down)) (.pure (.val rv.down)))
           (.ex (tt := bTele) (X := Loc)
             (e := fun ⟨_, _, rv, _, _⟩ => Expr.letIn .anon
               (.store (.val rv.down) (.val rv.down)) (.pure (.val rv.down)))
-            (wfSpec_cycleBody fun v ts => ts.get boxLib 0 v)))
+            (wfSpec_cycleBody fun v s => s v)))
       case pre =>
-        rintro ⟨v, rv, ts, ⟨⟩⟩ h ⟨l₁, l₂, hh⟩
+        rintro ⟨v, rv, T, s, ⟨⟩⟩ h ⟨l₁, l₂, hh⟩
         simp only [polyAsrt_apply, Picks.mergeOwned, ςsCycle, Picks.merge_cons,
           reboxSumm]
         refine (hProp_star_congr_left fun _ =>
           FunDecl.hProp_summary_ownedAt reboxDecl "rebox" ςsRebox reboxSubv
             _ _ _).mpr ?_
-        rw [reboxSubv_at_congr (T := ⟨ts, PUnit.unit⟩)]
-        · exact hProp_star_emp_intro ⟨l₁, l₂, hProp_star_emp_elim hh⟩
-        · exact fun w => by rw [Picks.headSubvs_get_param _ _ _ _ (by decide) (by decide)]; rfl
+        exact hProp_star_emp_intro ⟨l₁, l₂, hProp_star_emp_elim hh⟩
 
 /-! ### Iteration 4: `drop` -/
 
@@ -402,18 +294,18 @@ theorem tryRefute_cycle : boxLib.TryRefute risl semSolver reboxCtx (.inl (.boxT,
 def ςsDrop : Picks := [(.boxT, cycleSumm)]
 
 /-- Simplified postcondition of `drop`: the head cell of the cycle has been freed. -/
-def dropSubv : dropDecl.Subvariant ςsDrop :=
-  fun r ⟨v, ts, _⟩ => .ex fun l₁ => .ex fun l₂ =>
-    ⌞ r = .unit ⌟ ∗ (l₂ ↦∅ ∗ (l₁ ↦ v.down ∗ ts.get boxLib 0 v.down))
+def dropSubv : dropDecl.Subvariant ςsDrop where
+  asrt := fun r ⟨v, s, _⟩ => .ex fun l₁ => .ex fun l₂ =>
+    ⌞ r = .unit ⌟ ∗ (l₂ ↦∅ ∗ (l₁ ↦ v.down ∗ s v.down))
 
 /-- The (erroneous) postcondition obtained from executing the `drop` function. -/
 def dropPost : ςsDrop.DerivedPost 1 :=
-  fun r ⟨v, rv, ts, _⟩ => .ex fun l₁ => .ex fun l₂ => ⌞ rv.down = .loc l₂ ⌟ ∗
-    (⌞ r = .unit ⌟ ∗ (l₂ ↦∅ ∗ (l₁ ↦ v.down ∗ ts.get boxLib 0 v.down)))
+  fun r ⟨v, rv, _, s, _⟩ => .ex fun l₁ => .ex fun l₂ => ⌞ rv.down = .loc l₂ ⌟ ∗
+    (⌞ r = .unit ⌟ ∗ (l₂ ↦∅ ∗ (l₁ ↦ v.down ∗ s v.down)))
 
 theorem dropPost_simplifiesTo : dropPost.SimplifiesTo semSolver dropSubv :=
   semSolver_simplifiesTo.mpr <| by
-    rintro r ⟨v, ⟨⟩⟩ ⟨ts, ⟨⟩⟩ h
+    rintro r ⟨v, ⟨⟩⟩ _ ⟨s, ⟨⟩⟩ h
     constructor
     · rintro ⟨l₁, l₂, hh⟩
       exact ⟨⟨.loc l₂, PUnit.unit⟩, l₁, l₂, hPure_star_intro rfl hh⟩
@@ -421,7 +313,8 @@ theorem dropPost_simplifiesTo : dropPost.SimplifiesTo semSolver dropSubv :=
       exact ⟨l₁, l₂, (hPure_star_elim hh).2⟩
 
 /-- The summary the last iteration derives.  It is never filed in the summary context — the
-iteration ends in an error state — but its postcondition still has to be satisfiable. -/
+iteration ends in an error state — but the model query of the error case reads its
+postcondition. -/
 def dropSumm : Summary := dropDecl.summary "drop" ςsDrop dropSubv
 
 /-- On a pointer, the guard `¬ (v == ())` of the drop glue evaluates to `true`. -/
@@ -502,25 +395,25 @@ theorem wfSpec_not_isUnitTest_branch {Γ : SpecCtx.{0}} {ε : LExit}
       Dguard Dassume')
 
 /-- The specification of `drop` called on a location that has already been freed: its very
-first `load` reads a freed cell.  The type argument is read off the typed subvariant `ts` bound
-by the telescope (`τ ts`), and the argument is the symbolic value `rv`, recorded by the pre- and
+first `load` reads a freed cell.  The type argument is read off the type `T` bound by the
+telescope (`τ T.down`), and the argument is the symbolic value `rv`, recorded by the pre- and
 postcondition to be the freed location `l₂`. -/
-def dropSpecFreed (τ : TypedSubvariants.{0} → Ty) : FunSpec.{0} :=
-  ⟨bTele₂, fun ⟨_, _, _, _, ts, _⟩ => [τ ts],
+def dropSpecFreed (τ : Ty → Ty) : FunSpec.{0} :=
+  ⟨bTele₂, fun ⟨_, _, _, _, T, _, _⟩ => [τ T.down],
     fun ⟨_, _, _, rv, _, _⟩ => [rv.down],
     fun ⟨l₂, _, _, rv, _, _⟩ => ⌞ rv.down = .loc l₂.down ⌟ ∗ l₂.down ↦∅, .lerr,
     fun r ⟨l₂, _, _, rv, _, _⟩ =>
       ⌞ rv.down = .loc l₂.down ⌟ ∗ (⌞ r = .unit ⌟ ∗ l₂.down ↦∅)⟩
 
 /-- Context holding the (erroneous) recursive call of the drop glue. -/
-def dropCtx₁ (τ : TypedSubvariants.{0} → Ty) : SpecCtx.{0} :=
+def dropCtx₁ (τ : Ty → Ty) : SpecCtx.{0} :=
   SpecCtx.update (dropSpecFreed τ) "drop" ∅
 
 /-- The body of `drop` on an already freed location: the `load` faults immediately.  The
 derivation is uniform in the type parameter `τ` the glue is instantiated at. -/
-theorem wfSpec_dropBody_freed (τ : TypedSubvariants.{0} → Ty) :
+theorem wfSpec_dropBody_freed (τ : Ty → Ty) :
     (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (_l₁ : Lifted.{1} Loc) (_v : Lifted.{1} Val) (rv : Lifted.{1} Val)
-        (ts : TypedSubvariants.{0}),
+        (T : Lifted.{1} Ty) (_s : Val → Asrt.{0}),
       ⌈ ⌞ rv.down = .loc l₂.down ⌟ ∗ l₂.down ↦∅ ⌉
       (Expr.letIn (.named "v") (.load (.val rv.down))
         (.choice
@@ -528,22 +421,22 @@ theorem wfSpec_dropBody_freed (τ : TypedSubvariants.{0} → Ty) :
             (.letIn .anon (.assume (.var "g")) .unit))
           (.letIn (.named "g") (.pure (.not (isUnitTest (.var "v"))))
             (.letIn .anon (.assume (.var "g"))
-              (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ ts] [.var "v"]))))))
+              (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ T.down] [.var "v"]))))))
       ⌈ .lerr : λₗ r, ⌞ rv.down = .loc l₂.down ⌟ ∗ (⌞ r = .unit ⌟ ∗ l₂.down ↦∅) ⌉ :=
   .let_cut (tt := bTele₂)
     (e₁ := fun ⟨_, _, _, rv, _, _⟩ => Expr.load (.val rv.down))
-    (e₂ := fun ⟨_, _, _, rv, ts, _⟩ => Expr.choice
+    (e₂ := fun ⟨_, _, _, rv, T, s, _⟩ => Expr.choice
       (.letIn (.named "g") (.pure (isUnitTest (.var "v")))
         (.letIn .anon (.assume (.var "g")) .unit))
       (.letIn (.named "g") (.pure (.not (isUnitTest (.var "v"))))
         (.letIn .anon (.assume (.var "g"))
-          (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ ts] [.var "v"])))))
+          (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ T.down] [.var "v"])))))
     (.reindex (tt := [tele (_ : Lifted.{1} Val) (_ : Lifted.{1} Loc)]) (tt' := bTele₂)
       (fun ⟨l₂, _, _, rv, _, _⟩ => ⟨rv, l₂, PUnit.unit⟩) .load_freed) (by simp)
 
-theorem wfSpecCtx_dropCtx₁ (τ : TypedSubvariants.{0} → Ty) : boxLib ≺ₛ dropCtx₁ τ :=
+theorem wfSpecCtx_dropCtx₁ (τ : Ty → Ty) : boxLib ≺ₛ dropCtx₁ τ :=
   .update (tt := bTele₂) (φ := dropDecl)
-    (tys := fun ⟨_, _, _, _, ts, _⟩ => ⟨τ ts, PUnit.unit⟩)
+    (tys := fun ⟨_, _, _, _, T, _, _⟩ => ⟨τ T.down, PUnit.unit⟩)
     (vals := fun ⟨_, _, _, rv, _, _⟩ => ⟨rv.down, PUnit.unit⟩)
     .empty rfl boxLib_drop (wfSpec_dropBody_freed τ)
 
@@ -551,41 +444,41 @@ theorem wfSpecCtx_dropCtx₁ (τ : TypedSubvariants.{0} → Ty) : boxLib ≺ₛ 
 head pointer `l₂` out of the head cell `l₂` itself, frees `l₂` and drops `l₂` once more,
 whose `load` now reads the freed cell.  The derivation therefore ends in `.lerr`: a
 use-after-free. -/
-theorem wfSpec_dropBody (τ : TypedSubvariants.{0} → Ty)
-    (A : Val → TypedSubvariants.{0} → Asrt.{0}) :
+theorem wfSpec_dropBody (τ : Ty → Ty)
+    (A : Val → (Val → Asrt.{0}) → Asrt.{0}) :
     dropCtx₁ τ ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val) (rv : Lifted.{1} Val)
-        (ts : TypedSubvariants.{0}),
-      ⌈ (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ∗ .emp ⌉
+        (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down s))) ∗ .emp ⌉
       (Expr.letIn (.named "v") (.load (.val rv.down))
         (.choice
           (.letIn (.named "g") (.pure (isUnitTest (.var "v")))
             (.letIn .anon (.assume (.var "g")) .unit))
           (.letIn (.named "g") (.pure (.not (isUnitTest (.var "v"))))
             (.letIn .anon (.assume (.var "g"))
-              (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ ts] [.var "v"]))))))
+              (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ T.down] [.var "v"]))))))
       ⌈ .lerr : λₗ r, ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉ := by
+          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉ := by
   -- read the head pointer out of the head cell
   have Dload : dropCtx₁ τ ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val) (rv : Lifted.{1} Val)
-        (ts : TypedSubvariants.{0}),
-      ⌈ ⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down ts)) ⌉
+        (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ ⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down s)) ⌉
       (Expr.load (.val rv.down))
       ⌈ .lok : λₗ r, ⌞ r = .loc l₂.down ⌟ ∗
-          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉ := by
+          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉ := by
     refine .cons (tt := bTele₂) id (fun _ => List.Subset.refl _) ?_ ?_ (fun _ => rfl)
       (.frame (tt := bTele₂)
-        (R := fun ⟨_, l₁, v, _, ts, _⟩ => l₁.down ↦ v.down ∗ A v.down ts)
+        (R := fun ⟨_, l₁, v, _, T, s, _⟩ => l₁.down ↦ v.down ∗ A v.down s)
         (.reindex (tt := [tele (_ : Lifted.{1} Val) (_ : Lifted.{1} Loc) (_ : Lifted.{1} Val)])
           (tt' := bTele₂)
           (fun ⟨l₂, _, _, rv, _, _⟩ => ⟨rv, l₂, .up (.loc l₂.down), PUnit.unit⟩) .load))
-    · rintro ⟨l₂, l₁, v, rv, ts⟩ h ⟨ha, h₂, rfl, d, hA, hrest⟩
+    · rintro ⟨l₂, l₁, v, rv, T, s⟩ h ⟨ha, h₂, rfl, d, hA, hrest⟩
       obtain ⟨hrv, hpt₂⟩ := hPure_star_elim hrest
       obtain ⟨h₁, hop, rfl, d1o, hpt₁, hopP⟩ := hA
       obtain ⟨d12, dop2⟩ := PFun.disjoint_union_left.mp d
       rw [PFun.union_comm d]
       exact hPure_star_intro hrv
         (hProp_star_star_intro hpt₂ hpt₁ hopP d12.symm dop2.symm d1o)
-    · rintro r ⟨l₂, l₁, v, rv, ts⟩ h hh
+    · rintro r ⟨l₂, l₁, v, rv, T, s⟩ h hh
       obtain ⟨hr, hh⟩ := hPure_star_elim hh
       obtain ⟨hrv, hh⟩ := hPure_star_elim hh
       obtain ⟨h₂, h₁, hop, rfl, d21, d2o, d1o, hpt₂, hpt₁, hopP⟩ := hProp_star_star_elim hh
@@ -594,26 +487,26 @@ theorem wfSpec_dropBody (τ : TypedSubvariants.{0} → Ty)
         ⟨h₁, hop, rfl, d1o, hpt₁, hopP⟩, hPure_star_intro hrv (hPure_star_intro hr hpt₂)⟩
   -- free the head cell
   have Dfree : dropCtx₁ τ ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val) (rv : Lifted.{1} Val)
-        (ts : TypedSubvariants.{0}),
+        (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
       ⌈ ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉
+          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉
       (Expr.free (.val rv.down))
       ⌈ .lok : λₗ r, ⌞ r = .unit ⌟ ∗
-          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉ := by
+          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉ := by
     refine .cons (tt := bTele₂) id (fun _ => List.Subset.refl _) ?_ ?_ (fun _ => rfl)
       (.frame (tt := bTele₂)
-        (R := fun ⟨_, l₁, v, _, ts, _⟩ => l₁.down ↦ v.down ∗ A v.down ts)
+        (R := fun ⟨_, l₁, v, _, T, s, _⟩ => l₁.down ↦ v.down ∗ A v.down s)
         (.reindex (tt := [tele (_ : Lifted.{1} Val) (_ : Lifted.{1} Loc) (_ : Lifted.{1} Val)])
           (tt' := bTele₂)
           (fun ⟨l₂, _, _, rv, _, _⟩ => ⟨rv, l₂, .up (.loc l₂.down), PUnit.unit⟩) .free))
-    · rintro ⟨l₂, l₁, v, rv, ts⟩ h ⟨ha, h₂, rfl, d, hA, hrest⟩
+    · rintro ⟨l₂, l₁, v, rv, T, s⟩ h ⟨ha, h₂, rfl, d, hA, hrest⟩
       obtain ⟨hrv, hpt₂⟩ := hPure_star_elim hrest
       obtain ⟨h₁, hop, rfl, d1o, hpt₁, hopP⟩ := hA
       obtain ⟨d12, dop2⟩ := PFun.disjoint_union_left.mp d
       rw [PFun.union_comm d]
       exact hPure_star_intro hrv (hPure_star_intro hrv
         (hProp_star_star_intro hpt₂ hpt₁ hopP d12.symm dop2.symm d1o))
-    · rintro r ⟨l₂, l₁, v, rv, ts⟩ h hh
+    · rintro r ⟨l₂, l₁, v, rv, T, s⟩ h hh
       obtain ⟨hr, hh⟩ := hPure_star_elim hh
       obtain ⟨hrv, hh⟩ := hPure_star_elim hh
       obtain ⟨h₂, h₁, hop, rfl, d21, d2o, d1o, hpt₂, hpt₁, hopP⟩ := hProp_star_star_elim hh
@@ -622,30 +515,30 @@ theorem wfSpec_dropBody (τ : TypedSubvariants.{0} → Ty)
         ⟨h₁, hop, rfl, d1o, hpt₁, hopP⟩, hPure_star_intro hrv (hPure_star_intro hr hpt₂)⟩
   -- call the drop glue, at the same type parameter, on the (already freed) head cell
   have Dcall : dropCtx₁ τ ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val) (rv : Lifted.{1} Val)
-        (ts : TypedSubvariants.{0}),
+        (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
       ⌈ ⌞ Val.unit = .unit ⌟ ∗
-          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉
-      (Expr.call "drop" [τ ts] [.val rv.down])
+          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉
+      (Expr.call "drop" [τ T.down] [.val rv.down])
       ⌈ .lerr : λₗ r, ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉ := by
+          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉ := by
     refine .cons (tt := bTele₂) id (fun _ => List.Subset.refl _) ?_ ?_ (fun _ => rfl)
       (.frame (tt := bTele₂)
-        (R := fun ⟨_, l₁, v, _, ts, _⟩ => l₁.down ↦ v.down ∗ A v.down ts)
+        (R := fun ⟨_, l₁, v, _, T, s, _⟩ => l₁.down ↦ v.down ∗ A v.down s)
         (.call (f := "drop") (tt := bTele₂)
-          (tys := fun ⟨_, _, _, _, ts, _⟩ => [τ ts])
+          (tys := fun ⟨_, _, _, _, T, s, _⟩ => [τ T.down])
           (vals := fun ⟨_, _, _, rv, _, _⟩ => [rv.down])
           (P := fun ⟨l₂, _, _, rv, _, _⟩ => ⌞ rv.down = .loc l₂.down ⌟ ∗ l₂.down ↦∅) (ε := .lerr)
           (Φ := fun r ⟨l₂, _, _, rv, _, _⟩ =>
             ⌞ rv.down = .loc l₂.down ⌟ ∗ (⌞ r = .unit ⌟ ∗ l₂.down ↦∅))
           (by simp [dropCtx₁, dropSpecFreed, SpecCtx.update_apply])))
-    · rintro ⟨l₂, l₁, v, rv, ts⟩ h ⟨ha, h₂, rfl, d, hA, hrest⟩
+    · rintro ⟨l₂, l₁, v, rv, T, s⟩ h ⟨ha, h₂, rfl, d, hA, hrest⟩
       obtain ⟨hrv, hpt₂⟩ := hPure_star_elim hrest
       obtain ⟨h₁, hop, rfl, d1o, hpt₁, hopP⟩ := hA
       obtain ⟨d12, dop2⟩ := PFun.disjoint_union_left.mp d
       rw [PFun.union_comm d]
       exact hPure_star_intro rfl (hPure_star_intro hrv
         (hProp_star_star_intro hpt₂ hpt₁ hopP d12.symm dop2.symm d1o))
-    · rintro r ⟨l₂, l₁, v, rv, ts⟩ h hh
+    · rintro r ⟨l₂, l₁, v, rv, T, s⟩ h hh
       obtain ⟨hrv, hh⟩ := hPure_star_elim hh
       obtain ⟨hr, hh⟩ := hPure_star_elim hh
       obtain ⟨h₂, h₁, hop, rfl, d21, d2o, d1o, hpt₂, hpt₁, hopP⟩ := hProp_star_star_elim hh
@@ -654,52 +547,52 @@ theorem wfSpec_dropBody (τ : TypedSubvariants.{0} → Ty)
         ⟨h₁, hop, rfl, d1o, hpt₁, hopP⟩, hPure_star_intro hrv (hPure_star_intro hr hpt₂)⟩
   -- the body of the recursive branch: free the head cell, then recurse on it
   have Dk : dropCtx₁ τ ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val) (rv : Lifted.{1} Val)
-        (ts : TypedSubvariants.{0}),
+        (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
       ⌈ ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉
+          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉
       (Expr.letIn .anon (.free (.val rv.down))
-        (.call "drop" [τ ts] [.val rv.down]))
+        (.call "drop" [τ T.down] [.val rv.down]))
       ⌈ .lerr : λₗ r, ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉ :=
+          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉ :=
     .letIn (tt := bTele₂) (x := .anon) (v := fun _ => Val.unit)
       (e₁ := fun ⟨_, _, _, rv, _, _⟩ => Expr.free (.val rv.down))
-      (e₂ := fun ⟨_, _, _, rv, ts, _⟩ => Expr.call "drop" [τ ts] [.val rv.down])
+      (e₂ := fun ⟨_, _, _, rv, T, s, _⟩ => Expr.call "drop" [τ T.down] [.val rv.down])
       Dfree Dcall
   -- the value read is a pointer, so the glue takes its recursive branch
   have Dmain : dropCtx₁ τ ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val) (rv : Lifted.{1} Val)
-        (ts : TypedSubvariants.{0}),
-      ⌈ ⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down ts)) ⌉
+        (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ ⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down s)) ⌉
       (Expr.letIn (.named "v") (.load (.val rv.down))
         (.choice
           (.letIn (.named "g") (.pure (isUnitTest (.var "v")))
             (.letIn .anon (.assume (.var "g")) .unit))
           (.letIn (.named "g") (.pure (.not (isUnitTest (.var "v"))))
             (.letIn .anon (.assume (.var "g"))
-              (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ ts] [.var "v"]))))))
+              (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ T.down] [.var "v"]))))))
       ⌈ .lerr : λₗ r, ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down ts))) ⌉ :=
+          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down s))) ⌉ :=
     .letIn (tt := bTele₂) (x := .named "v") (v := fun ⟨_, _, _, rv, _, _⟩ => rv.down)
       (e₁ := fun ⟨_, _, _, rv, _, _⟩ => Expr.load (.val rv.down))
-      (e₂ := fun ⟨_, _, _, rv, ts, _⟩ => Expr.choice
+      (e₂ := fun ⟨_, _, _, rv, T, s, _⟩ => Expr.choice
         (.letIn (.named "g") (.pure (isUnitTest (.var "v")))
           (.letIn .anon (.assume (.var "g")) .unit))
         (.letIn (.named "g") (.pure (.not (isUnitTest (.var "v"))))
           (.letIn .anon (.assume (.var "g"))
-            (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ ts] [.var "v"])))))
+            (.letIn .anon (.free (.val rv.down)) (.call "drop" [τ T.down] [.var "v"])))))
       Dload
       (wfSpec_not_isUnitTest_branch
-        (P := fun ⟨l₂, l₁, v, rv, ts, _⟩ => ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down ts))))
-        (Φ := fun r ⟨l₂, l₁, v, rv, ts, _⟩ => ⌞ rv.down = .loc l₂.down ⌟ ∗
-          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down ts))))
+        (P := fun ⟨l₂, l₁, v, rv, T, s, _⟩ => ⌞ rv.down = .loc l₂.down ⌟ ∗
+          (⌞ rv.down = .loc l₂.down ⌟ ∗ (l₂.down ↦ .loc l₂.down ∗ (l₁.down ↦ v.down ∗ A v.down s))))
+        (Φ := fun r ⟨l₂, l₁, v, rv, T, s, _⟩ => ⌞ rv.down = .loc l₂.down ⌟ ∗
+          (⌞ r = .unit ⌟ ∗ (l₂.down ↦∅ ∗ (l₁.down ↦ v.down ∗ A v.down s))))
         (w := fun ⟨_, _, _, rv, _, _⟩ => rv.down)
         (e₁ := fun ⟨_, _, _, rv, _, _⟩ => Expr.letIn (.named "g")
           (.pure (isUnitTest (.val rv.down))) (.letIn .anon (.assume (.var "g")) .unit))
-        (k := fun ⟨_, _, _, rv, ts, _⟩ => Expr.letIn .anon (.free (.val rv.down))
-          (.call "drop" [τ ts] [.val rv.down]))
+        (k := fun ⟨_, _, _, rv, T, s, _⟩ => Expr.letIn .anon (.free (.val rv.down))
+          (.call "drop" [τ T.down] [.val rv.down]))
         -- the value read out of the box is the head pointer, so the guard is `true`
         (by
-          rintro ⟨l₂, l₁, v, rv, ts, ⟨⟩⟩ h hh
+          rintro ⟨l₂, l₁, v, rv, T, s, ⟨⟩⟩ h hh
           obtain ⟨hrv, -⟩ := hPure_star_elim hh
           dsimp only
           rw [show rv.down = Val.loc l₂.down from hrv]
@@ -741,13 +634,13 @@ theorem boxSourceExpr_eq_witness :
     boxSourceExpr = (dropDecl.callSource "drop" ςsDrop).witness
       (TypePicks.unit (dropDecl.callSource "drop" ςsDrop)) PUnit.unit := rfl
 
-/-- The simplified postcondition of `drop` is satisfiable at any typed subvariant and any
-input value owning an inhabitant of it in a finite state: the input value is boxed twice,
-with the outer cell pointing to itself and then freed. -/
-theorem dropSubv_satAt {ts : TypedSubvariants.{0}} {v : Val} {h : Heap}
-    (hfin : h.dom.Finite) (hown : HProp h (ts.get boxLib 0 v)) :
+/-- The simplified postcondition of `drop` is satisfiable at any subvariant argument and any
+input value owning what it describes in a finite state: the input value is boxed twice, with the
+outer cell pointing to itself and then freed. -/
+theorem dropSubv_satAt {s : Val → Asrt.{0}} {v : Val}
+    {h : Heap} (hfin : h.dom.Finite) (hown : HProp h (s v)) :
     Sat (dropSumm.ownedAt Val.unit (TeleArg.app PUnit.unit ⟨v, PUnit.unit⟩)
-      ⟨ts, PUnit.unit⟩) := by
+      ⟨s, PUnit.unit⟩) := by
   obtain ⟨b₁, b₂, hne, hb₁, hb₂⟩ := exists_two_fresh_blocks hfin
   have hd₁ : blockOf b₁ v ##ₘ h :=
     PFun.disjoint_insert_left.mpr ⟨hb₁, PFun.disjoint_empty_left h⟩
@@ -758,7 +651,7 @@ theorem dropSubv_satAt {ts : TypedSubvariants.{0}} {v : Val} {h : Heap}
         PFun.disjoint_insert_left.mpr ⟨hb₂, PFun.disjoint_empty_left h⟩⟩
   refine ⟨freedOf b₂ ∪ (blockOf b₁ v ∪ h), ?_⟩
   show HProp _ ((dropDecl.summary "drop" ςsDrop dropSubv).ownedAt Val.unit
-    (TeleArg.app PUnit.unit ⟨v, PUnit.unit⟩) ⟨ts, PUnit.unit⟩)
+    (TeleArg.app PUnit.unit ⟨v, PUnit.unit⟩) ⟨s, PUnit.unit⟩)
   rw [FunDecl.hProp_summary_ownedAt dropDecl "drop" ςsDrop dropSubv]
   exact ⟨(b₁, 0), (b₂, 0), ∅, _, (PFun.empty_union _).symm, PFun.disjoint_empty_left _,
     ⟨rfl, rfl⟩, freedOf b₂, blockOf b₁ v ∪ h, rfl, hd₂,
@@ -775,28 +668,22 @@ theorem safePicks_drop : dropDecl.SafePicks cycleCtx ςsDrop := by
 theorem tryRefute_drop : boxLib.TryRefute risl semSolver cycleCtx (.inr boxSourceExpr) := by
   refine ⟨"drop", dropDecl, boxLib_drop, rfl, ςsDrop, safePicks_drop,
     .lerr, dropPost, ?derivPost, dropSubv, dropPost_simplifiesTo,
-    ?satPost,
     by simp, TypePicks.unit (dropDecl.callSource "drop" ςsDrop), ?picksOk,
     TeleArg.uliftArg PUnit.unit,
     ?witSat, rfl⟩
   case picksOk =>
     -- the unit type is described by the summary of unit values, which the type space holds
     exact TypePicks.unit_safe (SummCtx.mem_update_of_mem
-      (SummCtx.mem_update_of_mem (SummCtx.mem_update_of_mem (base_mem_unit boxLib))))
+      (SummCtx.mem_update_of_mem (SummCtx.mem_update_of_mem base_mem_unit)))
   case witSat =>
-    refine semSolver_model_typedSymAsrt.mpr ?_
+    refine Subvariant.semSolver_model_symAsrt.mpr ?_
     rw [TeleArg.ulower_uliftArg]
     refine ⟨Val.unit, ⟨Val.unit, PUnit.unit⟩, dropSubv_satAt (h := ∅) (by simp) ?_⟩
     exact ⟨rfl, rfl⟩
-  case satPost =>
-    refine (semSolver_sat_owned_symAsrt (ς := dropSumm)).mpr ?_
-    exact ⟨⟨Val.unit, PUnit.unit⟩, ⟨Ty.unit, PUnit.unit⟩, Val.unit,
-      dropSubv_satAt (hProp_opaque_finite (hProp_empty_opaque_unit.{0} boxLib))
-        (hProp_empty_get_default boxLib 0)⟩
   case derivPost =>
     refine ⟨SpecCtx.fromPicks ςsDrop "drop" dropDecl.arity .lerr dropPost
-        (dropCtx₁ fun ts => ts.ty),
-      ⟨.update (tt := ςsDrop.callTele 1) (φ := dropDecl) (tys := ςsDrop.callTyArgs 1)
+        (dropCtx₁ fun T => T),
+      ⟨.update (tt := ςsDrop.derivedTele 1) (φ := dropDecl) (tys := ςsDrop.callTyArgs 1)
           (vals := ςsDrop.callValArgs 1)
           (wfSpecCtx_dropCtx₁ _) rfl boxLib_drop ?bodyTriple,
         ?callRule⟩⟩
@@ -804,38 +691,36 @@ theorem tryRefute_drop : boxLib.TryRefute risl semSolver cycleCtx (.inr boxSourc
       exact wfSpec_mergeCall ςsDrop "drop" dropDecl.arity .lerr dropPost
         (by simp [SpecCtx.update_apply])
     case bodyTriple =>
-      refine .cons (tt := ςsDrop.callTele 1) (tt' := ςsDrop.callTele 1) id
+      refine .cons (tt := ςsDrop.derivedTele 1) (tt' := ςsDrop.derivedTele 1) id
         (fun _ => List.Subset.refl _) ?pre (fun _ _ _ hh => hh) (fun _ => rfl)
-        (.ex (tt := ςsDrop.callTele 1) (X := Loc)
-          (e := fun ⟨_, rv, ts, _⟩ => Expr.letIn (.named "v") (.load (.val rv.down))
+        (.ex (tt := ςsDrop.derivedTele 1) (X := Loc)
+          (e := fun ⟨_, rv, T, s, _⟩ => Expr.letIn (.named "v") (.load (.val rv.down))
             (.choice
               (.letIn (.named "g") (.pure (isUnitTest (.var "v")))
                 (.letIn .anon (.assume (.var "g")) .unit))
               (.letIn (.named "g") (.pure (.not (isUnitTest (.var "v"))))
                 (.letIn .anon (.assume (.var "g"))
                   (.letIn .anon (.free (.val rv.down))
-                    (.call "drop" [ts.ty] [.var "v"]))))))
+                    (.call "drop" [T.down] [.var "v"]))))))
           (.ex (tt := bTele) (X := Loc)
-            (e := fun ⟨_, _, rv, ts, _⟩ => Expr.letIn (.named "v") (.load (.val rv.down))
+            (e := fun ⟨_, _, rv, T, s, _⟩ => Expr.letIn (.named "v") (.load (.val rv.down))
               (.choice
                 (.letIn (.named "g") (.pure (isUnitTest (.var "v")))
                   (.letIn .anon (.assume (.var "g")) .unit))
                 (.letIn (.named "g") (.pure (.not (isUnitTest (.var "v"))))
                   (.letIn .anon (.assume (.var "g"))
                     (.letIn .anon (.free (.val rv.down))
-                      (.call "drop" [ts.ty] [.var "v"]))))))
-            (wfSpec_dropBody (fun ts => ts.ty)
-              (fun v ts => ts.get boxLib 0 v))))
+                      (.call "drop" [T.down] [.var "v"]))))))
+            (wfSpec_dropBody (fun T => T)
+              (fun v s => s v))))
       case pre =>
-        rintro ⟨v, rv, ts, ⟨⟩⟩ h ⟨l₁, l₂, hh⟩
+        rintro ⟨v, rv, T, s, ⟨⟩⟩ h ⟨l₁, l₂, hh⟩
         simp only [polyAsrt_apply, Picks.mergeOwned, ςsDrop, Picks.merge_cons,
           cycleSumm]
         refine (hProp_star_congr_left fun _ =>
           FunDecl.hProp_summary_ownedAt cycleDecl "cycle" ςsCycle cycleSubv
             _ _ _).mpr ?_
-        rw [cycleSubv_at_congr (T := ⟨ts, PUnit.unit⟩)]
-        · exact hProp_star_emp_intro ⟨l₁, l₂, hProp_star_emp_elim hh⟩
-        · exact fun w => by rw [Picks.headSubvs_get_param _ _ _ _ (by decide) (by decide)]; rfl
+        exact hProp_star_emp_intro ⟨l₁, l₂, hProp_star_emp_elim hh⟩
 
 /-! ### Well-formed summary context and inadequacy -/
 

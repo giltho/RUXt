@@ -88,12 +88,12 @@ def evenPost : ςs1.DerivedPost 0 :=
   fun r ⟨z, v, ⟨⟩⟩ => ⌞ v.down = .int z.down ⌟ ∗
   ⌞ some r = ((Pure.val v.down).add ((Pure.val v.down).mod (.int 2)).minus).eval ⌟
 /-- Simplified evenPost: `new` maps `.int z` to the even `.int (z-z%2)`. -/
-def evenSubv : newDecl.Subvariant ςs1 :=
-  fun r ⟨z, ⟨⟩⟩ => ⌞ r = .int (z.down - z.down.tmod 2) ⌟
+def evenSubv : newDecl.Subvariant ςs1 where
+  asrt := fun r ⟨z, ⟨⟩⟩ => ⌞ r = .int (z.down - z.down.tmod 2) ⌟
 
 theorem evenPost_simplifiesTo : evenPost.SimplifiesTo semSolver evenSubv :=
   semSolver_simplifiesTo.mpr <| by
-    rintro r ⟨z, ⟨⟩⟩ ⟨⟩ h
+    rintro r ⟨z, ⟨⟩⟩ ⟨⟩ ⟨⟩ h
     constructor
     · rintro ⟨rfl, rfl⟩
       exact ⟨⟨.int z, .unit⟩, ⟨∅, ∅, by simp, by simp, ⟨rfl, rfl⟩,
@@ -109,22 +109,16 @@ theorem evenPost_simplifiesTo : evenPost.SimplifiesTo semSolver evenSubv :=
 /-- The (correct) summary for `Even`, obtained from `new`. -/
 def evenSumm : Summary := newDecl.summary "new" ςs1 evenSubv
 /-- Context after adding the even summary. -/
-def evenCtx : SummCtx := SummCtx.update (SummCtx.base evenLib) .even evenSumm
+def evenCtx : SummCtx := SummCtx.base.update .even evenSumm
 
-theorem tryRefute_even : evenLib.TryRefute risl semSolver (SummCtx.base evenLib) (.inl (.even, evenSumm)) := by
+theorem tryRefute_even : evenLib.TryRefute risl semSolver SummCtx.base (.inl (.even, evenSumm)) := by
   refine ⟨"new", newDecl, evenLib_new, rfl, ςs1, ⟨by decide, ?summIncl⟩,
-    .lok, evenPost, ?derivPost, evenSubv, evenPost_simplifiesTo,
-    ?satPost, rfl, rfl⟩
+    .lok, evenPost, ?derivPost, evenSubv, evenPost_simplifiesTo, rfl, rfl⟩
   case summIncl =>
     rintro ⟨τ, ς⟩ h
     simp only [ςs1, List.mem_singleton, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     simp [SummCtx.base, SummCtx.update, SummCtx.MemTy]
-  case satPost =>
-    refine (semSolver_sat_owned_symAsrt (ς := newDecl.summary "new" ςs1 evenSubv)).mpr ?_
-    refine ⟨⟨0, .unit⟩, PUnit.unit, .int (0 - Int.tmod 0 2), ∅, ?_⟩
-    rw [FunDecl.hProp_summary_ownedAt newDecl "new" ςs1 evenSubv]
-    exact ⟨rfl, rfl⟩
   case derivPost =>
     -- Select RISL as our logic for executing the function call
     refine ⟨SpecCtx.fromPicks ςs1 "new" newDecl.arity .lok evenPost,
@@ -134,10 +128,10 @@ theorem tryRefute_even : evenLib.TryRefute risl semSolver (SummCtx.base evenLib)
     · refine .cons id (fun _ => List.Subset.refl _) ?pre (fun _ _ _ h => h)
         (fun _ => rfl)
         -- Frame .int equality
-        (.frame (tt := ςs1.callTele 0)
+        (.frame (tt := ςs1.derivedTele 0)
           (R := fun ⟨z, v, _⟩ => ⌞ v.down = .int z.down ⌟)
         -- Evaluate modulo operation as a pure expression
-        (.reindex (tt := [tele (_ : Lifted.{1} Pure)]) (tt' := ςs1.callTele 0)
+        (.reindex (tt := [tele (_ : Lifted.{1} Pure)]) (tt' := ςs1.derivedTele 0)
           (fun ⟨_, v, _⟩ =>
             ⟨.up ((Pure.val v.down).add ((Pure.val v.down).mod (.int 2)).minus), .unit⟩)
           .pure))
@@ -155,15 +149,15 @@ theorem tryRefute_even : evenLib.TryRefute risl semSolver (SummCtx.base evenLib)
 def ςs2 : Picks := [(.even, evenSumm)]
 /-- The postcondition obtained from executing the `succ` function. -/
 def oddPost : ςs2.DerivedPost 0 :=
-  fun r ⟨z, v, ⟨⟩⟩ => evenSubv v.down ⟨z, .unit⟩ ∗
+  fun r ⟨z, v, ⟨⟩⟩ => evenSubv.asrt v.down ⟨z, .unit⟩ ∗
   ⌞ some r = ((Pure.val v.down).add (.int 1)).eval ⌟
 /-- Simplified oddPost: `succ` maps the even `.int (z-z%2)` to the odd `.int ((z-z%2)+1)`. -/
-def oddSubv : succDecl.Subvariant ςs2 :=
-  fun r ⟨z, ⟨⟩⟩ => ⌞ r = .int (z.down - z.down.tmod 2 + 1) ⌟
+def oddSubv : succDecl.Subvariant ςs2 where
+  asrt := fun r ⟨z, ⟨⟩⟩ => ⌞ r = .int (z.down - z.down.tmod 2 + 1) ⌟
 
 theorem oddPost_simplifiesTo : oddPost.SimplifiesTo semSolver oddSubv :=
   semSolver_simplifiesTo.mpr <| by
-    rintro r ⟨z, ⟨⟩⟩ ⟨⟩ h
+    rintro r ⟨z, ⟨⟩⟩ ⟨⟩ ⟨⟩ h
     constructor
     · rintro ⟨rfl, rfl⟩
       exact ⟨⟨.int (z - z.tmod 2), .unit⟩,
@@ -182,18 +176,12 @@ def oddCtx : SummCtx := SummCtx.update evenCtx .even oddSumm
 
 theorem tryRefute_odd : evenLib.TryRefute risl semSolver evenCtx (.inl (.even, oddSumm)) := by
   refine ⟨"succ", succDecl, evenLib_succ, rfl, ςs2, ⟨by decide, ?summIncl⟩,
-    .lok, oddPost, ?derivPost, oddSubv, oddPost_simplifiesTo,
-    ?satPost, rfl, rfl⟩
+    .lok, oddPost, ?derivPost, oddSubv, oddPost_simplifiesTo, rfl, rfl⟩
   case summIncl =>
     rintro ⟨τ, ς⟩ h
     simp only [ςs2, List.mem_singleton, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     simp [evenCtx, SummCtx.update, SummCtx.MemTy]
-  case satPost =>
-    refine (semSolver_sat_owned_symAsrt (ς := succDecl.summary "succ" ςs2 oddSubv)).mpr ?_
-    refine ⟨⟨0, .unit⟩, PUnit.unit, .int (0 - Int.tmod 0 2 + 1), ∅, ?_⟩
-    rw [FunDecl.hProp_summary_ownedAt succDecl "succ" ςs2 oddSubv]
-    exact ⟨rfl, rfl⟩
   case derivPost =>
     -- Select RISL as our logic for executing the function call
     refine ⟨SpecCtx.fromPicks ςs2 "succ" succDecl.arity .lok oddPost,
@@ -203,10 +191,10 @@ theorem tryRefute_odd : evenLib.TryRefute risl semSolver evenCtx (.inl (.even, o
     · refine .cons id (fun _ => List.Subset.refl _) ?pre (fun _ _ _ h => h)
         (fun _ => rfl)
         -- Frame the resources of the picked summary
-        (.frame (tt := ςs2.callTele 0)
-          (R := fun ⟨z, v, _⟩ => evenSubv v.down ⟨z, PUnit.unit⟩)
+        (.frame (tt := ςs2.derivedTele 0)
+          (R := fun ⟨z, v, _⟩ => evenSubv.asrt v.down ⟨z, PUnit.unit⟩)
         -- Evaluate increment as a pure expression
-        (.reindex (tt := [tele (_ : Lifted.{1} Pure)]) (tt' := ςs2.callTele 0)
+        (.reindex (tt := [tele (_ : Lifted.{1} Pure)]) (tt' := ςs2.derivedTele 0)
           (fun ⟨_, v, _⟩ => ⟨.up ((Pure.val v.down).add (.int 1)), .unit⟩) .pure))
       intro args
       simp only [polyAsrt_apply, Picks.mergeOwned, ςs2, Picks.merge_cons,
@@ -225,11 +213,11 @@ theorem tryRefute_odd : evenLib.TryRefute risl semSolver evenCtx (.inl (.even, o
 def ςs3 : Picks := [(.even, oddSumm)]
 /-- The postcondition obtained from executing the `noop` function. -/
 def noopPost : ςs3.DerivedPost 0 :=
-  fun r ⟨z, v, ⟨⟩⟩ => oddSubv v.down ⟨z, .unit⟩ ∗
+  fun r ⟨z, v, ⟨⟩⟩ => oddSubv.asrt v.down ⟨z, .unit⟩ ∗
   ⌞ some (.bool true) = (isEven (.val v.down)).not.eval ⌟ ∗ ⌞ r = .unit ⌟
 /-- Simplified noopPost: it reaches an error state for the odd input `.int ((z-z%2)+1)`, returning .unit -/
-def noopSubv : noopDecl.Subvariant ςs3 :=
-  fun r _ => ⌞ r = .unit ⌟
+def noopSubv : noopDecl.Subvariant ςs3 where
+  asrt := fun r _ => ⌞ r = .unit ⌟
 /-- The program exhibiting UB: `noop(succ(new(0)))` in let-normal form. -/
 def sourceExpr : Expr :=
   .letIn (.named "x") (.letIn (.named "x") (.letIn (.named "z") (.int 0)
@@ -237,7 +225,7 @@ def sourceExpr : Expr :=
 
 theorem noopPost_simplifiesTo : noopPost.SimplifiesTo semSolver noopSubv :=
   semSolver_simplifiesTo.mpr <| by
-    rintro r ⟨z, ⟨⟩⟩ ⟨⟩ h
+    rintro r ⟨z, ⟨⟩⟩ ⟨⟩ ⟨⟩ h
     constructor
     · rintro ⟨rfl, rfl⟩
       refine ⟨⟨.int (z - z.tmod 2 + 1), .unit⟩,
@@ -261,22 +249,16 @@ theorem safePicks_noop : noopDecl.SafePicks oddCtx ςs3 := by
 theorem tryRefute_noop : evenLib.TryRefute risl semSolver oddCtx (.inr sourceExpr) := by
   refine ⟨"noop", noopDecl, evenLib_noop, rfl, ςs3, safePicks_noop,
     .lerr, noopPost, ?derivPost, noopSubv, noopPost_simplifiesTo,
-    ?satPost,
     by simp, TypePicks.unit (noopDecl.callSource "noop" ςs3), ?picksOk,
     TeleArg.uliftArg ⟨0, PUnit.unit⟩, ?witSat, rfl⟩
   case picksOk =>
     -- the unit type is described by the summary of unit values, which the type space holds
     exact TypePicks.unit_safe
-      (SummCtx.mem_update_of_mem (SummCtx.mem_update_of_mem (base_mem_unit evenLib)))
+      (SummCtx.mem_update_of_mem (SummCtx.mem_update_of_mem base_mem_unit))
   case witSat =>
-    refine semSolver_model_typedSymAsrt.mpr ?_
+    refine Subvariant.semSolver_model_symAsrt.mpr ?_
     rw [TeleArg.ulower_uliftArg]
     exact ⟨Val.unit, PUnit.unit, ∅, rfl, rfl⟩
-  case satPost =>
-    refine (semSolver_sat_owned_symAsrt (ς := noopDecl.summary "noop" ςs3 noopSubv)).mpr ?_
-    refine ⟨⟨0, .unit⟩, PUnit.unit, .unit, ∅, ?_⟩
-    rw [FunDecl.hProp_summary_ownedAt noopDecl "noop" ςs3 noopSubv]
-    exact ⟨rfl, rfl⟩
   case derivPost =>
     -- Select RISL as our logic for executing the function call
     refine ⟨SpecCtx.fromPicks ςs3 "noop" noopDecl.arity .lerr noopPost,
@@ -286,32 +268,32 @@ theorem tryRefute_noop : evenLib.TryRefute risl semSolver oddCtx (.inr sourceExp
     · refine .cons id (fun _ => List.Subset.refl _) ?pre (fun _ _ _ h => h)
         (fun _ => rfl) (
         -- Choose the error branch
-        .choice (tt := ςs3.callTele 0)
+        .choice (tt := ςs3.derivedTele 0)
           (e₁ := fun ⟨_, v, _⟩ => .letIn (.named "g") (.pure (isEven (.val v.down)))
             (.letIn .anon (.assume (.var "g")) .unit))
           (e₂ := fun ⟨_, v, _⟩ => .letIn (.named "g") (.pure (.not (isEven (.val v.down))))
             (.letIn .anon (.assume (.var "g")) .error))
           (Or.inr rfl)
         -- Frame .int equality
-        (.frame (tt := ςs3.callTele 0)
-          (R := fun ⟨z, v, _⟩ => oddSubv v.down ⟨z, PUnit.unit⟩)
+        (.frame (tt := ςs3.derivedTele 0)
+          (R := fun ⟨z, v, _⟩ => oddSubv.asrt v.down ⟨z, PUnit.unit⟩)
           (Φ := fun r ⟨_, v, _⟩ =>
             ⌞ some (.bool true) = (isEven (.val v.down)).not.eval ⌟ ∗ ⌞ r = .unit ⌟)
         -- Evaluate let-binding for the guard
-        (.letIn (tt := ςs3.callTele 0) (v := fun _ => (.bool true))
+        (.letIn (tt := ςs3.derivedTele 0) (v := fun _ => (.bool true))
           (e₂ := fun _ => (.letIn .anon (.assume (.var "g")) .error))
         -- Evaluate guard as a pure expression
-        (.reindex (tt := [tele (_ : Lifted.{1} Pure)]) (tt' := ςs3.callTele 0)
+        (.reindex (tt := [tele (_ : Lifted.{1} Pure)]) (tt' := ςs3.derivedTele 0)
           (fun ⟨_, v, _⟩ => ⟨.up (.not (isEven (.val v.down))), .unit⟩) .pure)
         -- Add .emp to precondition for framing
         (.cons id (fun _ => List.Subset.refl _)
           ?consEmp (fun _ _ _ hh => hh) (fun _ => rfl)
         -- Frame the guard evaluation
-        (.frame (tt := ςs3.callTele 0)
+        (.frame (tt := ςs3.derivedTele 0)
           (R := fun ⟨_, v, _⟩ =>
             ⌞ some (.bool true) = (isEven (.val v.down)).not.eval ⌟)
         -- Evaluate let-binding for assume
-        (.letIn (tt := ςs3.callTele 0) (x := .anon) (v := fun _ => .unit)
+        (.letIn (tt := ςs3.derivedTele 0) (x := .anon) (v := fun _ => .unit)
           (e₂ := fun _ => .error)
         -- Evaluate assume
         (.reindex (tt := [tele]) (fun _ => .unit) .assume)

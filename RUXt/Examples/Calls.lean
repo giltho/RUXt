@@ -9,7 +9,7 @@ The specification context holding the specification of a called function
 picked summaries (`wfSpec_mergeCall`).  The type arguments and input values of the call are
 given both as well-sized tuples (`Picks.callTyArgs`, `Picks.callValArgs`) and as lists
 (`Picks.callTys`, `Picks.callVals`), over the telescope of the derived triple
-(`Picks.callTele`).
+(`Picks.derivedTele`).
 -/
 
 namespace RUXt
@@ -17,50 +17,52 @@ namespace RUXt
 namespace Picks
 
 /-- The telescope of the triple derived for a call on the picked summaries: the symbolic
-values and input values of the call, lifted, followed by the typed subvariants supplied for
-the `arity` type parameters of the called function and for the free type parameters of the
-picked summaries. -/
-abbrev callTele (ςs : Picks) (arity : ℕ) : Tele.{1} :=
-  polyTele (arity + ςs.freeArity) ςs.tripleTele
+values, input values and results of the call, followed by the types supplied for the `arity`
+type parameters of the called function and for the free type parameters of the picked
+summaries (`Picks.callTele`), lifted, and by the subvariant arguments supplied for the input
+values of the picked summaries. -/
+abbrev derivedTele (ςs : Picks) (arity : ℕ) : Tele.{1} :=
+  polyTele ςs.valArity (ςs.callTele arity)
 
 /-- The type arguments of the merged call, read off the telescope of the derived triple as a
 *well-sized* tuple: exactly the `arity` type parameters of the called function, taken from the
-types of the typed subvariants the call is made at. -/
-def callTyArgs (ςs : Picks) (arity : ℕ) : TeleArg (ςs.callTele arity) → TyArgs arity :=
-  fun args => ((SubvArgs.tys args.snd).splitUniform arity ςs.freeArity).1
+types the call is made at. -/
+def callTyArgs (ςs : Picks) (arity : ℕ) : TeleArg (ςs.derivedTele arity) → TyArgs arity :=
+  fun args => (args.fst.ulower.snd.splitUniform arity ςs.freeArity).1
 
 /-- The input values of the merged call, read off the telescope of the derived triple as a
 *well-sized* tuple: exactly one value per picked summary. -/
 def callValArgs (ςs : Picks) (arity : ℕ) :
-    TeleArg (ςs.callTele arity) → ValArgs ςs.length :=
-  fun args => TeleArg.ofListPad .unit ςs.length (ςs.mergeVals args.snd args.fst.ulower)
+    TeleArg (ςs.derivedTele arity) → ValArgs ςs.length :=
+  fun args => TeleArg.ofListPad .unit ςs.length (ςs.mergeVals args.snd args.fst.ulower.fst)
 
 /-- The type arguments of the merged call, as the list a call expression carries. -/
-def callTys (ςs : Picks) (arity : ℕ) : TeleArg (ςs.callTele arity) → List Ty :=
+def callTys (ςs : Picks) (arity : ℕ) : TeleArg (ςs.derivedTele arity) → List Ty :=
   fun args => (ςs.callTyArgs arity args).toList
 
 /-- The input values of the merged call, as the list a call expression carries. -/
-def callVals (ςs : Picks) (arity : ℕ) : TeleArg (ςs.callTele arity) → List Val :=
+def callVals (ςs : Picks) (arity : ℕ) : TeleArg (ςs.derivedTele arity) → List Val :=
   fun args => (ςs.callValArgs arity args).toList
 
-@[simp] theorem callTys_apply (ςs : Picks) (arity : ℕ) (args : TeleArg (ςs.callTele arity)) :
-    ςs.callTys arity args = ςs.mergeTys args.snd args.fst.ulower := by
+@[simp] theorem callTys_apply (ςs : Picks) (arity : ℕ)
+    (args : TeleArg (ςs.derivedTele arity)) :
+    ςs.callTys arity args = ςs.mergeTys args.fst.ulower := by
   rw [callTys, callTyArgs, mergeTys, TyArgs.tyParams]
 
 @[simp] theorem callVals_apply (ςs : Picks) (arity : ℕ)
-    (args : TeleArg (ςs.callTele arity)) :
-    ςs.callVals arity args = ςs.mergeVals args.snd args.fst.ulower := by
-  rw [callVals, callValArgs,
-    TeleArg.toList_ofListPad _ (ςs.mergeVals_length args.snd args.fst.ulower)]
-
+    (args : TeleArg (ςs.derivedTele arity)) :
+    ςs.callVals arity args = ςs.mergeVals args.snd args.fst.ulower.fst := by
+  rw [callVals, callValArgs, TeleArg.toList_ofListPad _
+    (ςs.mergeVals_length args.snd args.fst.ulower.fst)]
 
 /-- The program of the derived triple is the merged call, written with its type and value
 projections. -/
 theorem mergeCall_expr (ςs : Picks) (f : Fid) {arity : ℕ} :
     ςs.mergeCall f = SymExpr.call f (ςs.callTys arity) (ςs.callVals arity) :=
   funext fun args => by
-    show Expr.call f (TyArgs.tyParams (SubvArgs.tys args.snd))
-        (Term.ofVals (ςs.merge [] (fun _ r _ _ _ rs => r :: rs) args.snd args.fst.ulower)) = _
+    show Expr.call f (TyArgs.tyParams args.fst.ulower.snd)
+        (Term.ofVals (ςs.merge [] (fun _ r _ _ _ rs => r :: rs) args.snd
+          args.fst.ulower.fst)) = _
     rw [SymExpr.call_apply, callTys_apply, callVals_apply, mergeTys, mergeVals]
 
 end Picks

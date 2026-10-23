@@ -12,33 +12,21 @@ namespace RUXt
 
 /-! ## Subvariants -/
 
-/-- A subvariant: an assertion on a result value, parametric on `arity` typed subvariants, over
-the symbolic values `teleOf` followed by `valArity` input values. -/
+/-- A subvariant: an assertion on a result value, parametric on `valArity` subvariant arguments,
+over the symbolic values `teleOf` followed by `valArity` input values. -/
 structure Subvariant : Type 1 where
   /-- The telescope of the symbolic values the subvariant depends on. -/
   teleOf : Tele.{0}
   /-- The number of input values the subvariant takes after its symbolic values. -/
   valArity : ℕ
-  /-- The number of typed subvariant arguments of the subvariant. -/
-  arity : ℕ
   /-- The assertion itself, as a function of the result value. -/
-  asrt : Val → PolyAsrt.{0} arity (teleOf.app (.uniform Val valArity))
+  asrt : Val → PolyAsrt.{0} valArity (teleOf.app (.uniform Val valArity))
 
 namespace Subvariant
 
 /-- The general telescope of a subvariant: its symbolic values followed by its input
 values. -/
 abbrev genTele (Φ : Subvariant) : Tele.{0} := Φ.teleOf.app (.uniform Val Φ.valArity)
-
-/-- The telescope of everything a subvariant depends on: the result value, its general
-arguments, and one type per typed subvariant argument. -/
-abbrev satTele (Φ : Subvariant) : Tele.{0} :=
-  Tele.cons fun _ : Val => Φ.genTele.app (Tele.uniform Ty Φ.arity)
-
-/-- A subvariant as a symbolic assertion of everything it depends on (`Subvariant.satTele`),
-each type argument being read as the bare type (`SubvArgs.ofTys`). -/
-def symAsrt (Φ : Subvariant) : SymAsrt.{0} (symTele Φ.satTele) :=
-  RUXt.symAsrt fun ⟨r, args⟩ => (Φ.asrt r).at args.fst (SubvArgs.ofTys args.snd)
 
 end Subvariant
 
@@ -49,13 +37,15 @@ source, over the symbolic values and type parameters of the subvariant. -/
 structure Summary : Type 1 where
   /-- Owned resources, postcondition of the source function. -/
   owned : Subvariant
+  /-- The number of type parameters of the source function. -/
+  {arity : ℕ}
   /-- The template of the source function. -/
-  fn : FunTempl owned.teleOf owned.arity
+  fn : FunTempl owned.teleOf arity
 
 namespace Summary
 
 /-- The source of a summary: its template, bundled with the shape of its postcondition. -/
-abbrev src (ς : Summary) : Source := ⟨ς.owned.teleOf, ς.owned.arity, ς.fn⟩
+abbrev src (ς : Summary) : Source := ⟨ς.owned.teleOf, ς.arity, ς.fn⟩
 
 /-- The number of input values of a summary: those of its postcondition. -/
 def valArity (ς : Summary) : ℕ := ς.owned.valArity
@@ -66,17 +56,18 @@ def ownedTele (ς : Summary) : Tele.{0} :=
   ς.src.teleOf.app (.uniform Val ς.valArity)
 
 /-- The assertion the postcondition of a summary gives to a result value, at general
-arguments and typed subvariant arguments. -/
+arguments and subvariant arguments. -/
 def ownedAt (ς : Summary) (r : Val) (args : TeleArg ς.ownedTele)
-    (S : SubvArgs.{0} ς.src.arity) : Asrt.{0} :=
+    (S : SubvArgs.{0} ς.valArity) : Asrt.{0} :=
   (ς.owned.asrt r).at args S
 
 /-- The summary with source `src` and postcondition `Φ`, which takes one input value per
 parameter of the source. -/
 def of (src : Source)
-    (Φ : Val → PolyAsrt.{0} src.arity (src.teleOf.app (.uniform Val src.fn.params.length))) :
+    (Φ : Val → PolyAsrt.{0} src.fn.params.length
+      (src.teleOf.app (.uniform Val src.fn.params.length))) :
     Summary :=
-  ⟨⟨src.teleOf, src.fn.params.length, src.arity, Φ⟩, src.fn⟩
+  ⟨⟨src.teleOf, src.fn.params.length, Φ⟩, src.fn⟩
 
 end Summary
 
@@ -118,16 +109,16 @@ def Summary.base : BaseTy → Summary
       ⟨[tele], 0, ⟨[], fun ⟨⟩ ⟨⟩ => .unit, .unit, true⟩⟩
       fun r ⟨⟩ => ⌞ r = .unit ⌟
 /-- The summary of the identity type constructor `.param 0`: the result is the input value,
-owning the first subvariant of the typed subvariant supplied for the type parameter. -/
-def Summary.id (Λ : Library) : Summary :=
+owning the resources of the subvariant argument supplied for it. -/
+def Summary.id : Summary :=
   Summary.of
     ⟨[tele], 1, ⟨[("x", .param 0)], fun ⟨⟩ _ => .var "x", .param 0, true⟩⟩
-    fun r ⟨⟨v⟩, S, ⟨⟩⟩ => ⌞ r = v ⌟ ∗ S.get Λ 0 v
+    fun r ⟨⟨v⟩, S, ⟨⟩⟩ => ⌞ r = v ⌟ ∗ S v
 
 /-- The type space holding the base summaries and the identity summary. -/
-def SummCtx.base (Λ : Library) : SummCtx :=
+def SummCtx.base : SummCtx :=
   (([.int, .bool, .loc, .unit] : List BaseTy).foldr
       (fun kind (S : SummCtx) => S.update (.base kind) (Summary.base kind))
-      ∅).update (.param 0) (Summary.id Λ)
+      ∅).update (.param 0) Summary.id
 
 end RUXt

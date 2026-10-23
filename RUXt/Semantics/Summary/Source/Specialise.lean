@@ -4,7 +4,7 @@ import RUXt.Semantics.Summary.Subvariant.Specialise
 /-!
 # The specialisation of a source
 
-The pieces of `Source.specialise`: weaving the input values (`weaveVals`), the split of the
+The pieces of `Source.specialise`: weaving the input values (`weave`), the split of the
 parameters into pinned and kept ones (`Source.pinnedParams`), and the parameters and body of the
 specialised source as those of `bindSourcesAux` (`Source.boundParams_eq`,
 `Source.bindSources_eq`).  A source in anonymous order (`TyConsId.InAnonOrder`) read at blocks of
@@ -20,9 +20,8 @@ Correctness of `Source.specialise`, by reduction to `bindSourcesAux_spec` and
   body of the source it specialises on the values the let-bound sources produce
   (`Source.specialise_frameStep`).
 
-Also the resources required of the input values of a specialised source
-(`Source.specPreVals`), split into the pinned and the kept ones
-(`Source.ownValsAt_weaveVals`, `Source.hProp_specPreVals_split`).
+Also the resources owned by input values and subvariant arguments woven at the pinned
+parameters, split into the pinned and the kept ones (`hProp_ownVals_weave`).
 -/
 
 namespace RUXt
@@ -87,33 +86,39 @@ theorem TyConsId.arity_add_freeArity {c : TyConsId} {n : ℕ} (h : c.Bounded n) 
   convert this.symm using 3
   simp
 
-/-! ## Weaving the input values -/
+/-! ## Weaving the input values and the subvariant arguments -/
 
-theorem weaveVals_cons_pos {i : TyIdx} {p : PVar × TyConsId} (ps : List (PVar × TyConsId))
-    (vs rs : List Val) (h : p.2 = .param i) :
-    weaveVals i vs rs (p :: ps) = rs.headD .unit :: weaveVals i vs rs.tail ps := by
-  rw [weaveVals, if_pos h]
+section Weave
 
-theorem weaveVals_cons_neg {i : TyIdx} {p : PVar × TyConsId} (ps : List (PVar × TyConsId))
-    (vs rs : List Val) (h : ¬ p.2 = .param i) :
-    weaveVals i vs rs (p :: ps) = vs.headD .unit :: weaveVals i vs.tail rs ps := by
-  rw [weaveVals, if_neg h]
+variable {α : Type _} {d : α}
 
-@[simp] theorem length_weaveVals (i : TyIdx) (vs rs : List Val) (ps : List (PVar × TyConsId)) :
-    (weaveVals i vs rs ps).length = ps.length := by
+theorem weave_cons_pos {i : TyIdx} {p : PVar × TyConsId} (ps : List (PVar × TyConsId))
+    (vs rs : List α) (h : p.2 = .param i) :
+    weave d i vs rs (p :: ps) = rs.headD d :: weave d i vs rs.tail ps := by
+  rw [weave, if_pos h]
+
+theorem weave_cons_neg {i : TyIdx} {p : PVar × TyConsId} (ps : List (PVar × TyConsId))
+    (vs rs : List α) (h : ¬ p.2 = .param i) :
+    weave d i vs rs (p :: ps) = vs.headD d :: weave d i vs.tail rs ps := by
+  rw [weave, if_neg h]
+
+@[simp] theorem length_weave (i : TyIdx) (vs rs : List α) (ps : List (PVar × TyConsId)) :
+    (weave d i vs rs ps).length = ps.length := by
   induction ps generalizing vs rs with
   | nil => rfl
-  | cons p ps ih => unfold weaveVals; split <;> simp [ih]
+  | cons p ps ih => unfold weave; split <;> simp [ih]
+
+end Weave
 
 /-- Weaving only reads as many produced values as there are parameters carrying the pinned type
 parameter; any missing one is the unit value. -/
-theorem weaveVals_congr_rs (i : TyIdx) (ps : List (PVar × TyConsId)) (vs rs rs' : List Val)
+theorem weave_congr_rs (i : TyIdx) (ps : List (PVar × TyConsId)) (vs rs rs' : List Val)
     (h : ∀ k < (ps.filter fun p => p.2 == .param i).length, rs.getD k .unit = rs'.getD k .unit) :
-    weaveVals i vs rs ps = weaveVals i vs rs' ps := by
+    weave Val.unit i vs rs ps = weave Val.unit i vs rs' ps := by
   induction ps generalizing vs rs rs' with
   | nil => rfl
   | cons p ps ih =>
-    unfold weaveVals
+    unfold weave
     split <;> rename_i hp
     · rw [List.filter_cons_of_pos (by simpa using hp), List.length_cons] at h
       congr 1
@@ -349,7 +354,7 @@ theorem specialise_body_apply (hlen : (ςs.map Summary.src).length = (s.specPara
   simp only [specialise]
   rfl
 
-variable {Λ : Library} {own : TyConsId → ℕ → Val → Asrt.{0}} {off : TyConsId → ℕ}
+variable {Λ : Library} {subvs : List (Val → Asrt.{0})}
 
 /-! ## Properties
 
@@ -454,11 +459,11 @@ theorem resTys_replicate {N : ℕ} (C : TyConsId) (types : TyArgs N) :
 
 /-- Substituting the input values of a specialised source, on an arbitrary list of
 parameters. -/
-theorem substs_weaveVals_aux (i : TyIdx) (ps : List (PVar × TyConsId)) (e : Expr)
+theorem substs_weave_aux (i : TyIdx) (ps : List (PVar × TyConsId)) (e : Expr)
     (rs vs : List Val) (hdup : (ps.map Prod.fst).Nodup)
     (hrs : rs.length = (ps.filter fun p => p.2 == TyConsId.param i).length)
     (hvs : vs.length = (ps.filter fun p => p.2 != TyConsId.param i).length) :
-    e.substs (ps.map Prod.fst) (Term.ofVals (weaveVals i vs rs ps))
+    e.substs (ps.map Prod.fst) (Term.ofVals (weave Val.unit i vs rs ps))
       = (e.substs ((ps.filter fun p => p.2 != TyConsId.param i).map Prod.fst)
             (Term.ofVals vs)).substs
           ((ps.filter fun p => p.2 == TyConsId.param i).map Prod.fst) (Term.ofVals rs) := by
@@ -474,25 +479,25 @@ theorem substs_weaveVals_aux (i : TyIdx) (ps : List (PVar × TyConsId)) (e : Exp
     · cases rs with
       | nil => simp at hrs
       | cons r rs =>
-        rw [weaveVals_cons_pos ps vs _ h, List.map_cons, Term.ofVals_cons, Expr.substs_cons,
+        rw [weave_cons_pos ps vs _ h, List.map_cons, Term.ofVals_cons, Expr.substs_cons,
           List.headD_cons, List.tail_cons, ih _ rs vs hdup (by simpa using hrs) hvs, List.map_cons,
           Term.ofVals_cons, Expr.substs_cons, Expr.substTerm_substs_comm (hnotmem _)]
     · cases vs with
       | nil => simp at hvs
       | cons v vs =>
-        rw [weaveVals_cons_neg ps _ rs h, List.map_cons, Term.ofVals_cons, Expr.substs_cons,
+        rw [weave_cons_neg ps _ rs h, List.map_cons, Term.ofVals_cons, Expr.substs_cons,
           List.headD_cons, List.tail_cons, ih _ rs vs hdup hrs (by simpa using hvs), List.map_cons,
           Term.ofVals_cons, Expr.substs_cons]
 
 /-- Substituting the input values of a specialised source into the body of the source it
 specialises: the values the let-bound sources produce are substituted at the parameters that
 were pinned, and the input values of the specialised source at the others. -/
-theorem substs_weaveVals (e : Expr) (hdup : s.fn.paramNames.Nodup)
+theorem substs_weave (e : Expr) (hdup : s.fn.paramNames.Nodup)
     (rs vs : List Val) (hrs : rs.length = (s.specParams i).length)
     (hvs : vs.length = (s.restParams i).length) :
-    e.substs s.fn.paramNames (Term.ofVals (weaveVals i vs rs s.fn.params))
+    e.substs s.fn.paramNames (Term.ofVals (weave Val.unit i vs rs s.fn.params))
       = (e.substs (s.restVars i) (Term.ofVals vs)).substs (s.specVars i) (Term.ofVals rs) :=
-  substs_weaveVals_aux i s.fn.params e rs vs hdup hrs hvs
+  substs_weave_aux i s.fn.params e rs vs hdup hrs hvs
 
 /-! ### Validity and typechecking -/
 
@@ -693,16 +698,12 @@ theorem specialise_frameStep
     (restVals : List Val) (rs : List Val) (g hF h h' : Heap) (εₛ : Exit)
     (hrestlen : restVals.length = (s.restParams i).length)
     (hdisj : hF ##ₘ h)
-    (hruns : Source.Runs Λ own types (ςs.map Summary.src) off (s.specSels i τ) (s.arity - 1 + τ.arity) syms'
-      boundVals rs g h)
+    (hruns : Source.Runs Λ types (ςs.map Summary.src) (s.specSels i τ) (s.arity - 1 + τ.arity) syms'
+      boundVals subvs rs g h)
     (hstep : Λ ⊢ ⟨hF ∪ h |
         (s.fn.body syms (s.specTyArgs i τ types)).substs s.fn.paramNames
-          (Term.ofVals (weaveVals i restVals rs s.fn.params))⟩ ⇓ᵢ ⟨h' | εₛ⟩) :
-    HProp g (FunTempl.ownValsAt own off
-            (bindSourcesAux (N := s.arity - 1 + τ.arity + mergedFreeArity (ςs.map Summary.src))
-              (fun _ => .val .unit) (PVar.freshen m) (s.specVars i)
-              (s.fn.ty.substCons (TyConsId.specSubst i τ)) (s.arity - 1 + τ.arity) (s.specSels i τ)
-              (ςs.map Summary.src)).paramCons boundVals.toList)
+          (Term.ofVals (weave Val.unit i restVals rs s.fn.params))⟩ ⇓ᵢ ⟨h' | εₛ⟩) :
+    HProp g (ownVals boundVals.toList subvs)
       ∧ hF ##ₘ g
       ∧ Λ ⊢ ⟨hF ∪ g |
           ((specialise m s i τ ςs).fn.body (syms.app syms') types).substs
@@ -730,13 +731,13 @@ theorem specialise_frameStep
     refine Expr.Closed.substs_erase (X := {y : PVar | y.length ≤ m}) ?_ hrestvars
     exact Expr.Closed.mono (hs.body_closed syms (s.specTyArgs i τ ts))
       fun z hz => Or.inl (hvarlen z hz)
-  rw [substs_weaveVals _ hdup rs restVals hrslen hrestlen] at hstep
+  rw [substs_weave _ hdup rs restVals hrslen hrestlen] at hstep
   obtain ⟨hprop, hdisjg, hstep'⟩ :=
     Expr.bindSourcesAux_frameStep (rty := s.fn.ty.substCons (TyConsId.specSubst i τ))
-      PVar.freshen_spec hrty (ςs.map Summary.src) (s.specVars i) off (s.arity - 1 + τ.arity) (s.specSels i τ)
-      body syms' types boundVals rs g hF h h' εₛ hok hsrclen hVlen hVnodup hVle hbodyclosed
+      PVar.freshen_spec hrty (ςs.map Summary.src) (s.specVars i) (s.arity - 1 + τ.arity) (s.specSels i τ)
+      body syms' types boundVals subvs rs g hF h h' εₛ hok hsrclen hVlen hVnodup hVle hbodyclosed
       hsel (le_refl _) hdisj hruns hstep
-  refine ⟨by rwa [Expr.bindSourcesAux_paramCons_tail_irrel _ body], hdisjg, ?_⟩
+  refine ⟨hprop, hdisjg, ?_⟩
   rw [specialise_body_apply hlen (srcs_inAnonOrder hok hmatch hord),
     specialise_paramNames body hlen, Term.ofVals_append,
     Expr.substs_append _ (by rw [Term.ofVals, List.length_map]; exact hrestvars),
@@ -751,103 +752,49 @@ end Source
 
 /-! ### The resources a specialisation requires of the input values -/
 
-/-- The resources the input values of a source own when it is specialised, read through the
-typed subvariant arguments `S` and ranked from the offsets `off`: at a parameter carrying the
-pinned type parameter, the resources required of the value `rs` the source let-bound there
-produces; at any other parameter, the resources required of the corresponding input value
-`vs` of the specialised source. -/
-def Source.specPreVals (Λ : Library) (i : TyIdx) {n : ℕ} (S : SubvArgs.{0} n) :
-    (TyConsId → ℕ) → List (PVar × TyConsId) → List Val → List Val → Asrt.{0}
-  | _, [], _, _ => .emp
-  | off, p :: ps, rs, vs =>
-      if p.2 = .param i then
-        p.2.ownsAt Λ S (off p.2) (rs.headD .unit)
-          ∗ specPreVals Λ i S (TyConsId.bumpOff off p.2) ps rs.tail vs
-      else
-        p.2.ownsAt Λ S (off p.2) (vs.headD .unit)
-          ∗ specPreVals Λ i S (TyConsId.bumpOff off p.2) ps rs vs.tail
-
-/-- The resources a specialisation requires of the input values, split into the resources the
-let-bound sources produce — one per pinned parameter, described by the subvariant of its rank
-— and the resources of the input values that are kept.
-
-The hypothesis `hos` says that the subvariants the typed subvariant supplied for the pinned
-type parameter gives, from the rank the pinned parameters start at, are the assertions `os`,
-one per pinned parameter. -/
-theorem Source.hProp_specPreVals_split {Λ : Library} {i : TyIdx} {N : ℕ} (S : SubvArgs.{0} N) :
-    ∀ (ps : List (PVar × TyConsId)) (os : List (Val → Asrt.{0})) (rs vs : List Val)
-      (off : TyConsId → ℕ) (h : Heap),
+/-- The resources input values woven at a list of parameters own through subvariant arguments
+woven alike, split into the resources the values `rs` at the parameters carrying the pinned type
+parameter `i` own through the subvariant arguments `os` woven there, and the resources the other
+values `vs` own through the other subvariant arguments `ss`. -/
+theorem hProp_ownVals_weave {i : TyIdx} :
+    ∀ (ps : List (PVar × TyConsId)) (rs vs : List Val) (os ss : List (Val → Asrt.{0}))
+      (h : Heap),
       rs.length = (ps.filter fun p => p.2 == TyConsId.param i).length →
       vs.length = (ps.filter fun p => p.2 != TyConsId.param i).length →
-      os.length = rs.length →
-      (∀ (k : ℕ) (hk : k < os.length) (v : Val),
-        (S.get i).get Λ (off (.param i) + k) v = os[k] v) →
-      HProp h (Source.specPreVals Λ i S off ps rs vs) →
-      HProp h ((Asrt.iter (rs.zip os) fun q => q.2 q.1) ∗
-        FunTempl.ownValsAt (fun C => C.ownsAt Λ S) off
-          ((ps.filter fun p => p.2 != TyConsId.param i).map Prod.snd) vs) := by
+      HProp h (ownVals (weave Val.unit i vs rs ps) (weave default i ss os ps)) →
+      HProp h (ownVals rs os ∗ ownVals vs ss) := by
   intro ps
   induction ps with
   | nil =>
-    intro os rs vs off h hrs hvs hos _ hprop
+    intro rs vs os ss h hrs hvs hprop
     simp only [List.filter_nil, List.length_nil, List.length_eq_zero_iff] at hrs hvs
     subst hrs hvs
-    obtain rfl : os = [] := List.eq_nil_of_length_eq_zero hos
     obtain rfl : h = ∅ := hprop
     exact ⟨∅, ∅, (PFun.empty_union ∅).symm, PFun.disjoint_empty_left _, rfl, rfl⟩
   | cons p ps ih =>
-    intro os rs vs off h hrs hvs hos hread hprop
+    intro rs vs os ss h hrs hvs hprop
     by_cases hp : p.2 = TyConsId.param i <;>
       simp only [List.filter_cons, hp, beq_iff_eq, bne_iff_ne, ne_eq, not_true_eq_false,
-        not_false_eq_true, ite_true, ite_false, List.length_cons] at hrs hvs ⊢ <;>
-      rw [Source.specPreVals] at hprop <;> split_ifs at hprop <;>
-      obtain ⟨h₁, h₂, rfl, hdisj, hhead, htail⟩ := hprop
+        not_false_eq_true, ite_true, ite_false, List.length_cons] at hrs hvs
     · obtain _ | ⟨r, rs⟩ := rs; · simp at hrs
-      obtain _ | ⟨o, os⟩ := os; · simp at hos
-      have hb : TyConsId.bumpOff off p.2 (TyConsId.param i) = off (.param i) + 1 := by
-        simp [hp, TyConsId.bumpOff]
+      rw [weave_cons_pos _ _ _ hp, weave_cons_pos _ _ _ hp, ownVals_cons, List.headD_cons,
+        List.tail_cons, List.headD_cons, List.tail_cons] at hprop
+      obtain ⟨h₁, h₂, rfl, hdisj, hhead, htail⟩ := hprop
       obtain ⟨h₃, h₄, rfl, hdisj34, hA, hB⟩ :=
-        ih os rs vs (TyConsId.bumpOff off p.2) h₂ (by simpa using hrs) hvs (by simpa using hos)
-          (fun k hk v => by
-            rw [hb, Nat.add_assoc, Nat.add_comm 1 k]; exact hread (k + 1) (by simpa using hk) v)
-          htail
+        ih rs vs os.tail ss h₂ (by simpa using hrs) hvs htail
       rw [PFun.disjoint_union_right] at hdisj
-      rw [FunTempl.ownValsAt_congr_off _ _ _ fun C hC => ?_] at hB
-      · refine ⟨h₁ ∪ h₃, h₄, (PFun.union_assoc ..).symm,
-          PFun.disjoint_union_left.mpr ⟨hdisj.2, hdisj34⟩, ⟨h₁, h₃, rfl, hdisj.1, ?_, hA⟩, hB⟩
-        rw [hp, TyConsId.ownsAt_param] at hhead
-        show HProp h₁ (o r)
-        exact (by simpa using hread 0 (Nat.succ_pos _) r) ▸ hhead
-      · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hC
-        rw [hp, TyConsId.bumpOff]
-        exact if_neg (by simpa using List.of_mem_filter hq)
+      exact ⟨h₁ ∪ h₃, h₄, (PFun.union_assoc ..).symm,
+        PFun.disjoint_union_left.mpr ⟨hdisj.2, hdisj34⟩, ⟨h₁, h₃, rfl, hdisj.1, hhead, hA⟩, hB⟩
     · obtain _ | ⟨v, vs⟩ := vs; · simp at hvs
-      have hb : TyConsId.bumpOff off p.2 (TyConsId.param i) = off (.param i) := by
-        simp [TyConsId.bumpOff, Ne.symm hp]
+      rw [weave_cons_neg _ _ _ hp, weave_cons_neg _ _ _ hp, ownVals_cons, List.headD_cons,
+        List.tail_cons, List.headD_cons, List.tail_cons] at hprop
+      obtain ⟨h₁, h₂, rfl, hdisj, hhead, htail⟩ := hprop
       obtain ⟨h₃, h₄, rfl, hdisj34, hA, hB⟩ :=
-        ih os rs vs (TyConsId.bumpOff off p.2) h₂ hrs (by simpa using hvs) hos
-          (fun k hk w => hb ▸ hread k hk w) htail
+        ih rs vs os ss.tail h₂ hrs (by simpa using hvs) htail
       rw [PFun.disjoint_union_right] at hdisj
       refine ⟨h₃, h₁ ∪ h₄, ?_, PFun.disjoint_union_right.mpr ⟨hdisj.1.symm, hdisj34⟩, hA,
         h₁, h₄, rfl, hdisj.2, hhead, hB⟩
       rw [← PFun.union_assoc, PFun.union_comm hdisj.1, PFun.union_assoc]
-
-/-- The resources a summary requires of its input values *are* the resources a specialisation
-requires of them: the two assertions only differ in how the input values are presented — all
-of them at once, or the pinned ones apart from the ones the specialisation keeps. -/
-theorem Source.ownValsAt_weaveVals {Λ : Library} {i : TyIdx} {n : ℕ} (S : SubvArgs.{0} n) :
-    ∀ (ps : List (PVar × TyConsId)) (rs vs : List Val) (off : TyConsId → ℕ),
-      FunTempl.ownValsAt (fun C => C.ownsAt Λ S) off (ps.map Prod.snd)
-          (weaveVals i vs rs ps)
-        = Source.specPreVals Λ i S off ps rs vs := by
-  intro ps
-  induction ps with
-  | nil => intro rs vs off; rw [List.map_nil, FunTempl.ownValsAt_nil_cons, Source.specPreVals]
-  | cons p ps ih =>
-    intro rs vs off
-    unfold weaveVals
-    rw [Source.specPreVals]
-    split <;> rw [List.map_cons, FunTempl.ownValsAt_cons, ih]
 
 /-- The type constructors of the parameters of a merge of sources, bound from `base` on and
 prescribed type parameters satisfying `P`, every type parameter from `base` on satisfying `P`

@@ -5,9 +5,8 @@ import RUXt.Model.Logic
 
 Building symbolic expressions and reading them at a tuple of symbolic values; the meaning of
 assertions — which heaps satisfy an assertion (`HProp`), satisfiability (`Sat`), validity and
-entailment (`⊨`) and logical equivalence (`⊣⊢`) — together with the typing judgement the opaque
-predicate is stated with (`SafeProgram`); and the basic separation-logic properties of the
-connectives.
+entailment (`⊨`) and logical equivalence (`⊣⊢`) — together with the typing judgement of
+programs (`SafeProgram`); and the basic separation-logic properties of the connectives.
 -/
 
 namespace RUXt
@@ -103,7 +102,6 @@ def HProp (h : Heap) : Asrt → Prop
   | .emp => h = ∅
   | .single ⟨b, i⟩ bv => h = PFun.singleton b bv ∧ i = 0
   | .star a₁ a₂ => ∃ h₁ h₂, h = h₁ ∪ h₂ ∧ h₁ ##ₘ h₂ ∧ HProp h₁ a₁ ∧ HProp h₂ a₂
-  | .opaque Λ τ v => ∃ e, Λ ⊢ ⟨ ∅ | e ⟩ ⇓ ⟨ h | .ok v ⟩ ∧ SafeMain Λ τ e
 
 /-- `P ⊨ Q`: every heap satisfying `P` has a subheap satisfying `Q`. -/
 def HModels (P Q : Asrt) : Prop :=
@@ -131,7 +129,6 @@ def Asrt.ulift : Asrt.{v} → Asrt.{max v w}
   | .emp => .emp
   | .single l bv => .single l bv
   | .star a₁ a₂ => .star (Asrt.ulift a₁) (Asrt.ulift a₂)
-  | .opaque Λ τ x => .opaque Λ τ x
 
 /-! ## Properties of assertions -/
 
@@ -202,7 +199,6 @@ end hProp_simp
         exact ⟨h₁, h₂, rfl, hd, ih₁.mp hh₁, ih₂.mp hh₂⟩
       · rintro ⟨h₁, h₂, rfl, hd, hh₁, hh₂⟩
         exact ⟨h₁, h₂, rfl, hd, ih₁.mpr hh₁, ih₂.mpr hh₂⟩
-  | «opaque» Λ τ x => exact Iff.rfl
 
 /-! ### Properties: separating conjunction -/
 
@@ -324,14 +320,6 @@ theorem hValid_star_emp_left (P : Asrt) : ⊨ (P ∗ .emp →ₕ P) := by
 
 theorem hValid_star_emp_right (P : Asrt) : ⊨ (P →ₕ P ∗ .emp) :=
   fun h hP => ⟨h, ∅, (PFun.union_empty h).symm, PFun.disjoint_empty_right h, hP, rfl⟩
-
-/-! ### Properties: opaque resources -/
-
-/-- The state owning the opaque resource of a value is finite: it is reached from the empty
-state by running a program. -/
-theorem hProp_opaque_finite {Λ : Library} {τ : Ty} {v : Val} {h : Heap}
-    (hh : HProp h (.opaque Λ τ v)) : h.dom.Finite :=
-  hh.choose_spec.1.dom_finite (by simp)
 
 /-! ### Properties: safe programs -/
 

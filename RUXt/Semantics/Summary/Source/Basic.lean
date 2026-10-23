@@ -7,8 +7,8 @@ import RUXt.Semantics.Logic.Basic
 Notions about sources and their properties: the types bound sources produce
 (`Source.resTys`), the requirement on the type parameters prescribed for them
 (`Source.SelsOk`), the specification of a renaming family (`RenameSpec`, met by
-`PVar.freshen`), the resources input values own at the parameters of a template
-(`FunTempl.ownVals`), structural validity (`FunTempl.Valid`) and typechecking
+`PVar.freshen`), the resources input values own through subvariant arguments (`ownVals`),
+structural validity (`FunTempl.Valid`) and typechecking
 (`FunTempl.Typechecks`) of templates.
 
 Then the template binding sources in front of an expression (`bindSourcesAux`): it is
@@ -258,180 +258,68 @@ theorem Valid.validTyCons {φ : FunTempl tt arity} (h : φ.Valid)
 
 end FunTempl
 
-/-! ### The resources input values own at the parameters of a template
+/-! ## Owning resources through subvariant arguments -/
 
-An input value owns resources according to the type constructor of its parameter and the rank
-of that parameter: the number of preceding parameters carrying the same constructor, counted
-from an offset. -/
+/-- The resources the `values` own through the subvariant arguments `subvs`: each value owns
+what the subvariant argument at its position describes, the default one (`emp`) beyond the
+list. -/
+def ownVals : List Val → List (Val → Asrt.{0}) → Asrt.{0}
+  | [], _ => .emp
+  | v :: values, subvs => subvs.headD default v ∗ ownVals values subvs.tail
 
-namespace TyConsId
+@[simp] theorem ownVals_nil (subvs : List (Val → Asrt.{0})) : ownVals [] subvs = .emp := rfl
 
-/-- The offsets after one more occurrence of `C`. -/
-def bumpOff (off : TyConsId → ℕ) (C : TyConsId) : TyConsId → ℕ :=
-  fun D => if D = C then off D + 1 else off D
+@[simp] theorem ownVals_cons (v : Val) (values : List Val) (subvs : List (Val → Asrt.{0})) :
+    ownVals (v :: values) subvs = (subvs.headD default v ∗ ownVals values subvs.tail) := rfl
 
-/-- The offsets after every constructor of a list. -/
-def offAfter (off : TyConsId → ℕ) (cs : List TyConsId) : TyConsId → ℕ :=
-  fun D => off D + cs.count D
+/-- Only the first `values.length` subvariant arguments are read. -/
+theorem ownVals_take : ∀ (values : List Val) (subvs : List (Val → Asrt.{0})),
+    ownVals values (subvs.take values.length) = ownVals values subvs
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | v :: values, s :: subvs => by
+    rw [List.length_cons, List.take_succ_cons, ownVals_cons, ownVals_cons, List.headD_cons,
+      List.headD_cons, List.tail_cons, List.tail_cons, ownVals_take values subvs]
 
-/-- Each constructor of the list paired with its rank, counted from the offsets `off`. -/
-def ranksFrom (off : TyConsId → ℕ) : List TyConsId → List (TyConsId × ℕ)
-  | [] => []
-  | C :: cs => (C, off C) :: ranksFrom (bumpOff off C) cs
+/-- The resources appended lists of values own: the first part through the first subvariant
+arguments, the second part through the following ones. -/
+theorem hProp_ownVals_append {h : Heap} :
+    ∀ (vs₁ vs₂ : List Val) (subvs : List (Val → Asrt.{0})),
+      HProp h (ownVals (vs₁ ++ vs₂) subvs) ↔
+        HProp h (ownVals vs₁ subvs ∗ ownVals vs₂ (subvs.drop vs₁.length))
+  | [], vs₂, subvs => by
+    rw [List.nil_append, ownVals_nil, List.length_nil, List.drop_zero]
+    constructor
+    · intro hh
+      exact ⟨∅, h, (PFun.empty_union h).symm, PFun.disjoint_empty_left _, rfl, hh⟩
+    · rintro ⟨h₁, h₂, rfl, -, (rfl : h₁ = ∅), hh₂⟩
+      rwa [PFun.empty_union]
+  | v :: vs₁, vs₂, subvs => by
+    rw [List.cons_append, ownVals_cons, ownVals_cons, List.length_cons]
+    constructor
+    · rintro ⟨h₁, h₂, rfl, hdisj, hh₁, hh₂⟩
+      obtain ⟨h₃, h₄, rfl, hdisj34, hh₃, hh₄⟩ := (hProp_ownVals_append vs₁ vs₂ subvs.tail).mp hh₂
+      rw [PFun.disjoint_union_right] at hdisj
+      refine ⟨h₁ ∪ h₃, h₄, (PFun.union_assoc ..).symm,
+        PFun.disjoint_union_left.mpr ⟨hdisj.2, hdisj34⟩, ⟨h₁, h₃, rfl, hdisj.1, hh₁, hh₃⟩, ?_⟩
+      cases subvs <;> simpa using hh₄
+    · rintro ⟨h₁₃, h₄, rfl, hdisj, ⟨h₁, h₃, rfl, hdisj13, hh₁, hh₃⟩, hh₄⟩
+      rw [PFun.disjoint_union_left] at hdisj
+      refine ⟨h₁, h₃ ∪ h₄, PFun.union_assoc .., PFun.disjoint_union_right.mpr ⟨hdisj13, hdisj.1⟩,
+        hh₁, (hProp_ownVals_append vs₁ vs₂ subvs.tail).mpr ⟨h₃, h₄, rfl, hdisj.2, hh₃, ?_⟩⟩
+      cases subvs <;> simpa using hh₄
 
-end TyConsId
+/-- The resources values own through subvariant arguments, as an iterated separating
+conjunction over the pairs of a value and the subvariant argument at its position, as soon as
+there are as many subvariant arguments as values. -/
+theorem ownVals_eq_iter : ∀ (values : List Val) (subvs : List (Val → Asrt.{0})),
+    values.length = subvs.length →
+      ownVals values subvs = .iter (values.zip subvs) fun q => q.2 q.1
+  | [], [], _ => rfl
+  | v :: values, s :: subvs, h => by
+    rw [ownVals_cons, List.zip_cons_cons, Asrt.iter_cons, List.headD_cons, List.tail_cons,
+      ownVals_eq_iter values subvs (by simpa using h)]
 
-namespace FunTempl
-
-variable {tt : Tele} {arity : ℕ}
-
-/-- The resources the `values` own at the type constructors `cs`, read through `own` at each
-constructor and its rank counted from the offsets `off`. -/
-def ownValsAt (own : TyConsId → ℕ → Val → Asrt.{0}) (off : TyConsId → ℕ)
-    (cs : List TyConsId) (values : List Val) : Asrt.{0} :=
-  .iter (values.zip (TyConsId.ranksFrom off cs)) fun p => own p.2.1 p.2.2 p.1
-
-/-- The resources the input `values` own at the parameters of a template, read through
-`own`. -/
-def ownVals (φ : FunTempl tt arity) (own : TyConsId → ℕ → Val → Asrt.{0})
-    (values : List Val) : Asrt.{0} :=
-  ownValsAt own (fun _ => 0) φ.paramCons values
-
-end FunTempl
-
-namespace TyConsId
-
-@[simp] theorem offAfter_nil (off : TyConsId → ℕ) : offAfter off [] = off := rfl
-
-theorem offAfter_cons (off : TyConsId → ℕ) (C : TyConsId) (cs : List TyConsId) :
-    offAfter off (C :: cs) = offAfter (bumpOff off C) cs := by
-  funext D
-  by_cases h : D = C
-  · subst h; simp [offAfter, bumpOff]; omega
-  · simp [offAfter, bumpOff, h, Ne.symm h]
-
-@[simp] theorem ranksFrom_nil (off : TyConsId → ℕ) : ranksFrom off [] = [] := rfl
-@[simp] theorem ranksFrom_cons (off : TyConsId → ℕ) (C : TyConsId) (cs : List TyConsId) :
-    ranksFrom off (C :: cs) = (C, off C) :: ranksFrom (bumpOff off C) cs := rfl
-/-- Ranking forgets nothing: the constructors themselves are recovered. -/
-@[simp] theorem map_fst_ranksFrom : ∀ (off : TyConsId → ℕ) (cs : List TyConsId),
-    (ranksFrom off cs).map Prod.fst = cs
-  | _, [] => rfl
-  | off, C :: cs => by rw [ranksFrom_cons, List.map_cons, map_fst_ranksFrom]
-@[simp] theorem length_ranksFrom : ∀ (off : TyConsId → ℕ) (cs : List TyConsId),
-    (ranksFrom off cs).length = cs.length
-  | _, [] => rfl
-  | off, C :: cs => by simp [length_ranksFrom]
-
-/-- Only the offsets of the constructors of the list matter. -/
-theorem ranksFrom_congr : ∀ {off off' : TyConsId → ℕ} (cs : List TyConsId),
-    (∀ C ∈ cs, off C = off' C) → ranksFrom off cs = ranksFrom off' cs
-  | _, _, [], _ => rfl
-  | off, off', C :: cs, h => by
-      rw [ranksFrom_cons, ranksFrom_cons, h C List.mem_cons_self,
-        ranksFrom_congr (off := bumpOff off C) (off' := bumpOff off' C) cs
-          fun D hD => by
-            simp only [bumpOff, h D (List.mem_cons_of_mem _ hD)]]
-
-/-- The ranks of a concatenation: the ranks of the second part are counted from the offsets
-the first part leaves behind. -/
-theorem ranksFrom_append : ∀ (off : TyConsId → ℕ) (cs₁ cs₂ : List TyConsId),
-    ranksFrom off (cs₁ ++ cs₂)
-      = ranksFrom off cs₁ ++ ranksFrom (offAfter off cs₁) cs₂
-  | off, [], cs₂ => by rw [List.nil_append, ranksFrom_nil, List.nil_append, offAfter_nil]
-  | off, C :: cs₁, cs₂ => by
-      rw [List.cons_append, ranksFrom_cons, ranksFrom_cons, List.cons_append,
-        ranksFrom_append (bumpOff off C) cs₁ cs₂, offAfter_cons]
-
-end TyConsId
-
-namespace FunTempl
-
-variable {tt : Tele} {arity : ℕ}
-
-@[simp] theorem ownValsAt_nil_values (own : TyConsId → ℕ → Val → Asrt.{0})
-    (off : TyConsId → ℕ) (cs : List TyConsId) : ownValsAt own off cs [] = .emp := rfl
-@[simp] theorem ownValsAt_nil_cons (own : TyConsId → ℕ → Val → Asrt.{0})
-    (off : TyConsId → ℕ) (values : List Val) : ownValsAt own off [] values = .emp := by
-  rw [ownValsAt, TyConsId.ranksFrom_nil, List.zip_nil_right, Asrt.iter_nil]
-@[simp] theorem ownValsAt_cons (own : TyConsId → ℕ → Val → Asrt.{0}) (off : TyConsId → ℕ)
-    (C : TyConsId) (cs : List TyConsId) (v : Val) (values : List Val) :
-    ownValsAt own off (C :: cs) (v :: values)
-      = (own C (off C) v ∗ ownValsAt own (TyConsId.bumpOff off C) cs values) := by
-  rw [ownValsAt, TyConsId.ranksFrom_cons, List.zip_cons_cons, Asrt.iter_cons, ownValsAt]
-
-/-- Two readings agreeing on the type constructors of a list require the same resources of
-the values supplied at those positions. -/
-theorem ownValsAt_congr {own own' : TyConsId → ℕ → Val → Asrt.{0}} (off : TyConsId → ℕ)
-    (cs : List TyConsId) (values : List Val)
-    (h : ∀ C ∈ cs, ∀ k v, own C k v = own' C k v) :
-    ownValsAt own off cs values = ownValsAt own' off cs values := by
-  induction cs generalizing values off with
-  | nil => rw [ownValsAt_nil_cons, ownValsAt_nil_cons]
-  | cons C cs ih =>
-    cases values with
-    | nil => rw [ownValsAt_nil_values, ownValsAt_nil_values]
-    | cons v values =>
-      rw [ownValsAt_cons, ownValsAt_cons, h C List.mem_cons_self,
-        ih _ values fun C' hC' => h C' (List.mem_cons_of_mem _ hC')]
-
-/-- Reading the resources of a list of values at *substituted* type constructors.  When the
-substitution is injective on the list, the substituted constructors are ranked exactly as the
-original ones, up to the offsets they start at, so the two readings agree as soon as they do
-at each constructor of the list. -/
-theorem ownValsAt_map_of_inj {own own' : TyConsId → ℕ → Val → Asrt.{0}} (f : TyConsId → TyConsId) :
-    ∀ (cs : List TyConsId) (values : List Val) (off off' : TyConsId → ℕ),
-      (∀ C ∈ cs, ∀ D ∈ cs, f C = f D → C = D) →
-      (∀ C ∈ cs, off (f C) = off' C) →
-      (∀ C ∈ cs, ∀ k v, own (f C) k v = own' C k v) →
-      ownValsAt own off (cs.map f) values = ownValsAt own' off' cs values := by
-  intro cs
-  induction cs with
-  | nil => intro values off off' _ _ _; rw [List.map_nil, ownValsAt_nil_cons, ownValsAt_nil_cons]
-  | cons C cs ih =>
-    intro values off off' hinj hoff hown
-    cases values with
-    | nil => rw [ownValsAt_nil_values, ownValsAt_nil_values]
-    | cons v values =>
-      rw [List.map_cons, ownValsAt_cons, ownValsAt_cons, hoff C List.mem_cons_self,
-        hown C List.mem_cons_self]
-      refine congrArg _ (ih values _ _
-        (fun D hD E hE hDE =>
-          hinj D (List.mem_cons_of_mem _ hD) E (List.mem_cons_of_mem _ hE) hDE)
-        ?_ fun D hD => hown D (List.mem_cons_of_mem _ hD))
-      intro D hD
-      rw [TyConsId.bumpOff, TyConsId.bumpOff, hoff D (List.mem_cons_of_mem _ hD)]
-      by_cases hDC : D = C
-      · rw [if_pos (congrArg f hDC), if_pos hDC]
-      · rw [if_neg (hDC ∘ hinj D (List.mem_cons_of_mem _ hD) C List.mem_cons_self), if_neg hDC]
-
-/-- Two rankings agreeing on the type constructors of a list rank the values supplied at
-those positions alike. -/
-theorem ownValsAt_congr_off (own : TyConsId → ℕ → Val → Asrt.{0}) {off off' : TyConsId → ℕ}
-    (cs : List TyConsId) (values : List Val) (h : ∀ C ∈ cs, off C = off' C) :
-    ownValsAt own off cs values = ownValsAt own off' cs values := by
-  rw [ownValsAt, ownValsAt, TyConsId.ranksFrom_congr cs h]
-
-/-- The resources of a list of values at appended lists of type constructors: the first part
-is ranked from the offsets it starts at, the second from the offsets left after the first
-(`TyConsId.offAfter`). -/
-theorem ownValsAt_append (own : TyConsId → ℕ → Val → Asrt.{0}) (off : TyConsId → ℕ)
-    (cs₁ cs₂ : List TyConsId) (vs₁ vs₂ : List Val) (h : vs₁.length = cs₁.length) :
-    ownValsAt own off (cs₁ ++ cs₂) (vs₁ ++ vs₂)
-      = Asrt.iter ((vs₁.zip (TyConsId.ranksFrom off cs₁))
-          ++ (vs₂.zip (TyConsId.ranksFrom (TyConsId.offAfter off cs₁) cs₂)))
-          (fun p => own p.2.1 p.2.2 p.1) := by
-  rw [ownValsAt, TyConsId.ranksFrom_append,
-    List.zip_append (by rw [TyConsId.length_ranksFrom, h])]
-
-/-- Two readings agreeing on the type constructors of the parameters require the same
-resources. -/
-theorem ownVals_congr {φ : FunTempl tt arity} {own own' : TyConsId → ℕ → Val → Asrt.{0}}
-    (values : List Val) (h : ∀ C ∈ φ.paramCons, ∀ k v, own C k v = own' C k v) :
-    φ.ownVals own values = φ.ownVals own' values :=
-  ownValsAt_congr _ φ.paramCons values h
-
-end FunTempl
 
 /-! ## Binding sources in front of an expression
 
@@ -745,36 +633,33 @@ structure Ok (s : Source) (Λ : Library) : Prop where
   /-- The parameter names of the source are pairwise distinct. -/
   paramNames_nodup : s.fn.paramNames.Nodup
 
-/-- `Runs Λ own off types srcs osels base args values rs g h`: the sources of `srcs`, each of
-them run on exactly the resources its input values are required to own — read through `own`
-off the type constructors of its parameters, transported into the type parameters of the
-merge and ranked among the parameters of the merge, from the offsets `off` — produce one
+/-- `Runs Λ types srcs osels base args values subvs rs g h`: the sources of `srcs`, each of
+them run on exactly the resources its input values are required to own — read off the
+subvariant arguments `subvs`, each input value through the one at its position — produce one
 after the other the results `rs`, turning the disjoint pieces of the pre-heap `g` into the
-disjoint pieces of the post-heap `h`.  The parameters of a source are ranked after those of
-the sources before it. -/
-def Runs (Λ : Library) {N : ℕ} (own : TyConsId → ℕ → Val → Asrt.{0}) (types : TyArgs N) :
+disjoint pieces of the post-heap `h`.  The input values of a source, and the subvariant
+arguments describing them, come after those of the sources before it. -/
+def Runs (Λ : Library) {N : ℕ} (types : TyArgs N) :
     (srcs : List Source) →
-    (TyConsId → ℕ) →
     List (List TyIdx) → ℕ →
     TeleArg (Source.mergedTeleOf srcs) →
     TeleArg (Tele.uniform Val (Source.mergedValArity srcs)) →
+    List (Val → Asrt.{0}) →
     List Val → Heap → Heap → Prop
   | [], _, _, _, _, _, rs, g, h => rs = [] ∧ g = ∅ ∧ h = ∅
-  | s :: (srcs : List Source), off, osels, base, args, values, rs, g, h =>
+  | s :: (srcs : List Source), osels, base, args, values, subvs, rs, g, h =>
     ∃ (r : Val) (rs' : List Val) (g₁ g₂ h₁ h₂ : Heap),
       rs = r :: rs' ∧ g = g₁ ∪ g₂ ∧ h = h₁ ∪ h₂ ∧ h₁ ##ₘ h₂
-      ∧ HProp g₁ (FunTempl.ownValsAt own off (s.renCons (osels.headD []) base)
-          (values.splitUniform s.fn.params.length
-            (Source.mergedValArity srcs)).1.toList)
+      ∧ HProp g₁ (ownVals (values.splitUniform s.fn.params.length
+            (Source.mergedValArity srcs)).1.toList subvs)
       ∧ (Λ ⊢ ⟨g₁ | (s.fn.body args.fst (s.tyArgs (osels.headD []) base types)).substs
               s.fn.paramNames
               (Term.ofVals (values.splitUniform s.fn.params.length
                 (Source.mergedValArity srcs)).1.toList)⟩
           ⇓ᵢ ⟨h₁ | .ok r⟩)
-      ∧ Runs Λ own types srcs
-          (TyConsId.offAfter off (s.renCons (osels.headD []) base))
-          osels.tail (base + s.freeArity) args.snd
-          (values.splitUniform s.fn.params.length (Source.mergedValArity srcs)).2 rs' g₂ h₂
+      ∧ Runs Λ types srcs osels.tail (base + s.freeArity) args.snd
+          (values.splitUniform s.fn.params.length (Source.mergedValArity srcs)).2
+          (subvs.drop s.fn.params.length) rs' g₂ h₂
 
 end Source
 
@@ -905,64 +790,58 @@ end Ok
   rw [renCons, List.length_map, FunTempl.length_paramCons]
 
 /-- No source runs at all: no result and no resources. -/
-theorem runs_nil {Λ : Library} {N : ℕ} {own : TyConsId → ℕ → Val → Asrt.{0}} {types : TyArgs N}
-    {off : TyConsId → ℕ} {osels : List (List TyIdx)}
+theorem runs_nil {Λ : Library} {N : ℕ} {types : TyArgs N} {osels : List (List TyIdx)}
     {base : ℕ} {args : TeleArg (Source.mergedTeleOf [])}
     {values : TeleArg (Tele.uniform Val (Source.mergedValArity []))}
-    {rs : List Val} {g h : Heap} :
-    Runs Λ own types [] off osels base args values rs g h ↔ rs = [] ∧ g = ∅ ∧ h = ∅ := Iff.rfl
+    {subvs : List (Val → Asrt.{0})} {rs : List Val} {g h : Heap} :
+    Runs Λ types [] osels base args values subvs rs g h ↔ rs = [] ∧ g = ∅ ∧ h = ∅ := Iff.rfl
 
 /-- The first source runs on the first group of input values, and the remaining ones run on
 the rest. -/
-theorem runs_cons {Λ : Library} {N : ℕ} {own : TyConsId → ℕ → Val → Asrt.{0}} {types : TyArgs N}
-    {s : Source} {srcs : List Source}
-    {off : TyConsId → ℕ} {osels : List (List TyIdx)} {base : ℕ}
+theorem runs_cons {Λ : Library} {N : ℕ} {types : TyArgs N}
+    {s : Source} {srcs : List Source} {osels : List (List TyIdx)} {base : ℕ}
     {args : TeleArg (Source.mergedTeleOf (s :: srcs))}
     {values : TeleArg (Tele.uniform Val (Source.mergedValArity (s :: srcs)))}
-    {rs : List Val} {g h : Heap} :
-    Runs Λ own types (s :: srcs) off osels base args values rs g h ↔
+    {subvs : List (Val → Asrt.{0})} {rs : List Val} {g h : Heap} :
+    Runs Λ types (s :: srcs) osels base args values subvs rs g h ↔
       ∃ (r : Val) (rs' : List Val) (g₁ g₂ h₁ h₂ : Heap),
         rs = r :: rs' ∧ g = g₁ ∪ g₂ ∧ h = h₁ ∪ h₂ ∧ h₁ ##ₘ h₂
-        ∧ HProp g₁ (FunTempl.ownValsAt own off (s.renCons (osels.headD []) base)
-            (values.splitUniform s.fn.params.length
-              (Source.mergedValArity srcs)).1.toList)
+        ∧ HProp g₁ (ownVals (values.splitUniform s.fn.params.length
+              (Source.mergedValArity srcs)).1.toList subvs)
         ∧ (Λ ⊢ ⟨g₁ | (s.fn.body args.fst (s.tyArgs (osels.headD []) base types)).substs
                 s.fn.paramNames
                 (Term.ofVals (values.splitUniform s.fn.params.length
                   (Source.mergedValArity srcs)).1.toList)⟩
             ⇓ᵢ ⟨h₁ | .ok r⟩)
-        ∧ Runs Λ own types srcs
-            (TyConsId.offAfter off (s.renCons (osels.headD []) base))
-            osels.tail (base + s.freeArity) args.snd
-            (values.splitUniform s.fn.params.length (Source.mergedValArity srcs)).2 rs' g₂ h₂ :=
+        ∧ Runs Λ types srcs osels.tail (base + s.freeArity) args.snd
+            (values.splitUniform s.fn.params.length (Source.mergedValArity srcs)).2
+            (subvs.drop s.fn.params.length) rs' g₂ h₂ :=
   Iff.rfl
 
 /-- Running the sources produces one result per source. -/
-theorem runs_length {Λ : Library} {N : ℕ} {own : TyConsId → ℕ → Val → Asrt.{0}}
-    {types : TyArgs N} :
-    ∀ (srcs : List Source) (off : TyConsId → ℕ) (osels : List (List TyIdx)) (base : ℕ)
+theorem runs_length {Λ : Library} {N : ℕ} {types : TyArgs N} :
+    ∀ (srcs : List Source) (osels : List (List TyIdx)) (base : ℕ)
       (args : TeleArg (Source.mergedTeleOf srcs))
       (values : TeleArg (Tele.uniform Val (Source.mergedValArity srcs)))
-      (rs : List Val) (g h : Heap),
-      Runs Λ own types srcs off osels base args values rs g h → rs.length = srcs.length := by
+      (subvs : List (Val → Asrt.{0})) (rs : List Val) (g h : Heap),
+      Runs Λ types srcs osels base args values subvs rs g h → rs.length = srcs.length := by
   intro srcs
   induction srcs with
   | nil => rintro _ _ _ _ _ rs _ _ ⟨rfl, -, -⟩; rfl
   | cons s srcs ih =>
-    rintro off osels base args values rs g h
+    rintro osels base args values subvs rs g h
       ⟨r, rs', g₁, g₂, h₁, h₂, rfl, -, -, -, -, -, htail⟩
     rw [List.length_cons, List.length_cons, ih _ _ _ _ _ _ _ _ htail]
 
 /-- Running the sources only depends on the tuple of type arguments, not on the arity it is
 indexed by. -/
-theorem runs_transport {Λ : Library} {M M' : ℕ} {own : TyConsId → ℕ → Val → Asrt.{0}}
-    (hM : M = M') (types : TyArgs M)
-    {srcs : List Source} {off : TyConsId → ℕ} {osels : List (List TyIdx)} {base : ℕ}
+theorem runs_transport {Λ : Library} {M M' : ℕ} (hM : M = M') (types : TyArgs M)
+    {srcs : List Source} {osels : List (List TyIdx)} {base : ℕ}
     {args : TeleArg (Source.mergedTeleOf srcs)}
     {values : TeleArg (Tele.uniform Val (Source.mergedValArity srcs))}
-    {rs : List Val} {g h : Heap} :
-    Runs Λ own (TyArgs.transport hM types) srcs off osels base args values rs g h ↔
-      Runs Λ own types srcs off osels base args values rs g h := by
+    {subvs : List (Val → Asrt.{0})} {rs : List Val} {g h : Heap} :
+    Runs Λ (TyArgs.transport hM types) srcs osels base args values subvs rs g h ↔
+      Runs Λ types srcs osels base args values subvs rs g h := by
   subst hM; exact Iff.rfl
 
 end Source
@@ -1182,25 +1061,22 @@ theorem bindSourcesAux_substs {Λ : Library} {m N : ℕ} {rename : ℕ → PVar 
 /-- The body of a merged source, run on the resources required by its parameters, reproduces
 the behaviour of the expression it ends in on the results of the merged sources. -/
 theorem bindSourcesAux_frameStep {Λ : Library} {m N : ℕ} {rename : ℕ → PVar → PVar}
-    {own : TyConsId → ℕ → Val → Asrt.{0}}
     {rty : TyConsId} (hren : RenameSpec m rename) (hrty : rty.Bounded N) :
-    ∀ (srcs : List Source) (vars : List PVar) (off : TyConsId → ℕ) (base : ℕ)
+    ∀ (srcs : List Source) (vars : List PVar) (base : ℕ)
       (osels : List (List TyIdx))
       (body : TyArgs N → Expr) (args : TeleArg (Source.mergedTeleOf srcs))
       (types : TyArgs N)
       (values : TeleArg (Tele.uniform Val (Source.mergedValArity srcs)))
-      (rs : List Val) (g hF h h' : Heap) (εₛ : Exit),
+      (subvs : List (Val → Asrt.{0})) (rs : List Val) (g hF h h' : Heap) (εₛ : Exit),
       (∀ s ∈ srcs, s.Ok Λ) →
       (∀ s ∈ srcs, ∀ y ∈ s.fn.paramNames, y.length ≤ m) →
       (∀ y ∈ vars, y.length ≤ m) → vars.Nodup → srcs.length ≤ vars.length →
       (∀ ts, (body ts).Closed {y : PVar | y.length ≤ m}) →
       Source.SelsOk srcs osels base → base + Source.mergedFreeArity srcs ≤ N →
       hF ##ₘ h →
-      Source.Runs Λ own types srcs off osels base args values rs g h →
+      Source.Runs Λ types srcs osels base args values subvs rs g h →
       (Λ ⊢ ⟨hF ∪ h | (body types).substs vars (Term.ofVals rs)⟩ ⇓ᵢ ⟨h' | εₛ⟩) →
-      HProp g (FunTempl.ownValsAt own off
-            (bindSourcesAux body rename vars rty base osels srcs).paramCons
-            values.toList)
+      HProp g (ownVals values.toList subvs)
         ∧ hF ##ₘ g
         ∧ Λ ⊢ ⟨hF ∪ g |
             ((bindSourcesAux body rename vars rty base osels srcs).body args types).substs
@@ -1209,16 +1085,18 @@ theorem bindSourcesAux_frameStep {Λ : Library} {m N : ℕ} {rename : ℕ → PV
   intro srcs
   induction srcs with
   | nil =>
-    intro vars off base osels body args types values rs g hF h h' εₛ
+    intro vars base osels body args types values subvs rs g hF h h' εₛ
       _ _ _ _ _ _ _ _ _ hruns hstep
     obtain ⟨rfl, rfl, rfl⟩ := hruns
     refine ⟨?_, PFun.disjoint_empty_right hF, ?_⟩
-    · simp [FunTempl.ownValsAt, FunTempl.paramCons]
+    · rw [show values.toList = [] from
+        List.eq_nil_of_length_eq_zero (by rw [TeleArg.toList_length]; rfl)]
+      rfl
     · rw [bindSourcesAux_nil_body,
         FunTempl.paramNames_eq_nil bindSourcesAux_nil_params, Expr.substs_nil_left]
       simpa using hstep
   | cons s srcs ih =>
-    intro vars off base osels body args types values rs g hF h h' εₛ hok hsrclen hvarlen hdup
+    intro vars base osels body args types values subvs rs g hF h h' εₛ hok hsrclen hvarlen hdup
       hlen hbody hsel hfit hdisj hruns hstep
     obtain ⟨r, rs', g₁, g₂, h₁, h₂, rfl, rfl, rfl, hdisj12, hpre1, hstep1, hruns2⟩ := hruns
     cases vars with
@@ -1231,10 +1109,10 @@ theorem bindSourcesAux_frameStep {Λ : Library} {m N : ℕ} {rename : ℕ → PV
     obtain ⟨hFd1, hFd2⟩ := PFun.disjoint_union_right.mp hdisj
     rw [Term.ofVals_cons, Expr.substs_cons] at hstep
     obtain ⟨hpre2, hdisjp2, hstep2⟩ := ih xs
-      (TyConsId.offAfter off (s.renCons (osels.headD []) base)) (base + s.freeArity) osels.tail
+      (base + s.freeArity) osels.tail
       (fun ts => (body ts).substTerm x (.val r)) args.snd types
       (TeleArg.splitUniform s.fn.params.length (Source.mergedValArity srcs) values).2
-      rs' g₂ (hF ∪ h₁) h₂ h' εₛ hok'
+      (subvs.drop s.fn.params.length) rs' g₂ (hF ∪ h₁) h₂ h' εₛ hok'
       (fun s' hm => hsrclen s' (List.mem_cons_of_mem _ hm))
       (fun y hy => hvarlen y (List.mem_cons_of_mem _ hy))
       (List.nodup_cons.mp hdup).2 (by simpa using hlen)
@@ -1243,8 +1121,6 @@ theorem bindSourcesAux_frameStep {Λ : Library} {m N : ℕ} {rename : ℕ → PV
       (PFun.disjoint_union_left.mpr ⟨hFd2, hdisj12⟩)
       hruns2
       (by rw [PFun.union_assoc]; exact hstep)
-    rw [bindSourcesAux_paramCons_tail_irrel (fun ts => (body ts).substTerm x (.val r)) body]
-      at hpre2
     rw [bindSourcesAux_paramNames_tail_irrel (fun ts => (body ts).substTerm x (.val r)) body]
       at hstep2
     have hdisjp2' := PFun.disjoint_union_left.mp hdisjp2
@@ -1260,15 +1136,9 @@ theorem bindSourcesAux_frameStep {Λ : Library} {m N : ℕ} {rename : ℕ → PV
       simp [FunTempl.paramNames]
     refine ⟨?_, ?_, ?_⟩
     · simp only [FunTempl.paramNames, List.length_map] at hlen1
-      rw [FunTempl.ownValsAt, ← splitUniform_toList s.fn.params.length
-          (Source.mergedValArity srcs) values,
-        bindSourcesAux_cons_paramCons, ← Source.renCons,
-        TyConsId.ranksFrom_append,
-        List.zip_append (by
-          rw [TyConsId.length_ranksFrom, Source.length_renCons]
-          simp), hProp_iter_append]
-      refine ⟨g₁, g₂, rfl, hg1disj'.2, hpre1, ?_⟩
-      simpa only [List.tail_cons] using hpre2
+      rw [← splitUniform_toList s.fn.params.length (Source.mergedValArity srcs) values,
+        hProp_ownVals_append, ← hlen1]
+      exact ⟨g₁, g₂, rfl, hg1disj'.2, hpre1, hpre2⟩
     · exact PFun.disjoint_union_right.mpr ⟨hg1disj'.1.symm, hdisjp2'.1⟩
     · rw [bindSourcesAux_cons_body, bindSourcesAux_cons_paramNames]
       simp only [List.headD_cons, List.tail_cons]

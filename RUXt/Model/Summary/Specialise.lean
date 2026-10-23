@@ -6,8 +6,11 @@ import RUXt.Model.Summary.Basic
 Pinning a type parameter of a summary to a type constructor `τ`, described by supplied
 summaries — one per parameter carrying the pinned type parameter, in order.  The source is
 specialised by let-binding the supplied sources at those parameters (`Source.specialise`), and
-the postcondition by instantiating the pinned type parameter with the typed subvariant whose
-subvariants are the postconditions of the supplied summaries (`Subvariant.specialise`).
+the postcondition by instantiating the subvariant arguments of the pinned parameters with the
+postconditions of the supplied summaries (`Subvariant.specialise`).
+
+The input values of a specialised summary, and its subvariant arguments alike, come in two
+blocks: those kept and those of the supplied sources.
 
 The type parameters of a specialised summary come in four blocks: those kept before the pinned
 one, those of `τ`, those kept after the pinned one, and the free ones of the supplied sources.
@@ -63,66 +66,59 @@ def Source.specialise (m : ℕ) (s : Source)
 /-! ## Specialising a subvariant -/
 
 /-- The postconditions of the summaries `ςs`, each as an assertion on its result value, at
-the shared typed subvariants `subvs` followed by its own share of the free ones `free`, its
-own symbolic values from `syms` and its own input values from `vals`.  Each summary consumes
-from `subvs` the subvariants of its own parameters. -/
-def SubvArgs.ownAssertions {N : ℕ} (subvs : SubvArgs.{0} N) : (ςs : List Summary) →
-    SubvArgs.{0} (Source.mergedFreeArity (ςs.map (·.src))) →
+its own symbolic values from `syms`, its own input values from `vals` and its own subvariant
+arguments from `subvs`. -/
+def ownAssertions : (ςs : List Summary) →
     TeleArg (Source.mergedTeleOf (ςs.map (·.src))) →
     TeleArg (.uniform Val (Source.mergedValArity (ςs.map (·.src)))) →
+    SubvArgs.{0} (Source.mergedValArity (ςs.map (·.src))) →
     List (Val → Asrt.{0})
   | [], _, _, _ => []
-  | ς :: ςs, free, syms, vals =>
-      -- Split off the free typed subvariants of the head summary
-      let ⟨τs, free⟩ := free.splitUniform ς.src.freeArity _
+  | ς :: ςs, syms, vals, subvs =>
       -- Split off the input values of the head summary
       let ⟨vs, vals⟩ := vals.splitUniform ς.src.fn.params.length _
+      -- Split off the subvariant arguments of the head summary, alike
+      let ⟨svs, subvs⟩ := subvs.splitUniform ς.src.fn.params.length _
       -- The postcondition of the head summary at its own arguments
       let own v :=
         let vals := vs.reindex .unit id ς.valArity
-        let types := subvs.appendUniform τs |>.reindex default id ς.src.arity
-        ς.ownedAt v (syms.fst.app vals) types
-      -- The remaining summaries read `subvs` without the subvariants the head one consumed
-      own :: (ς.src.dropSubvArgs subvs (List.range N)).ownAssertions ςs free syms.snd vals
+        let subvs := svs.reindex default id ς.valArity
+        ς.ownedAt v (syms.fst.app vals) subvs
+      own :: ownAssertions ςs syms.snd vals subvs
 
-/-- The input values of a source with parameters `ps` pinning its type parameter `i`: the
-next value of `rs` at a parameter carrying `i`, and the next value of `vs` elsewhere. -/
-def weaveVals (i : TyIdx) (vs : List Val) (rs : List Val) :
-    List (PVar × TyConsId) → List Val
+/-- The arguments of a source with parameters `ps` pinning its type parameter `i`: the next
+element of `rs` at a parameter carrying `i`, and the next element of `vs` elsewhere, `d` standing
+for a missing one.  Both the input values and the subvariant arguments are woven this way. -/
+def weave {α : Type _} (d : α) (i : TyIdx) (vs : List α) (rs : List α) :
+    List (PVar × TyConsId) → List α
   | [] => []
-  | p :: ps =>
-    if p.2 = .param i then rs.headD .unit :: weaveVals i vs rs.tail ps
-    else vs.headD .unit :: weaveVals i vs.tail rs ps
+  | ⟨_, τ⟩ :: ps =>
+    if τ = .param i then rs.headD d :: weave d i vs rs.tail ps
+    else vs.headD d :: weave d i vs.tail rs ps
 
-/-- The subvariant `Φ`, of a source with parameters `ps`, with its type parameter `i` pinned to
-the type constructor `τ` (in anonymous form), described by the summaries `ςs`.  The values the
-let-bound supplied sources produce are existentially bound. -/
+/-- The subvariant `Φ`, of a source with parameters `ps`, with its type parameter `i` pinned,
+the parameters carrying it being described by the summaries `ςs`.  The values the let-bound
+supplied sources produce are existentially bound. -/
 def Subvariant.specialise (Φ : Subvariant) (ps : List (PVar × TyConsId))
-    (i : TyIdx) (τ : TyConsId) (ςs : List Summary) : Subvariant where
+    (i : TyIdx) (ςs : List Summary) : Subvariant where
   teleOf := Φ.teleOf.app (Source.mergedTeleOf (ςs.map (·.src)))
   valArity := Φ.valArity - ςs.length + Source.mergedValArity (ςs.map (·.src))
-  arity := Φ.arity - 1 + τ.arity + Source.mergedFreeArity (ςs.map (·.src))
   -- Bind the values `rs` the let-bound sources produce
   asrt r := polyAsrt fun args S => .ex fun rs =>
     -- Split the input values into the kept ones and those of the supplied summaries
-    let ⟨kept, vals⟩ := args.snd.splitUniform (Φ.valArity - ςs.length) _
+    let ⟨keptV, vals⟩ := args.snd.splitUniform (Φ.valArity - ςs.length) _
+    -- Split the subvariant arguments alike
+    let ⟨keptS, subvs⟩ := S.splitUniform (Φ.valArity - ςs.length) _
     -- Weave `rs` into the kept input values at the pinned parameters
-    let ownVals := .ofListPad .unit Φ.valArity (weaveVals i kept.toList rs ps)
-    let subvs :=
-      let pinnedSubv :=
-        -- Cut out the typed subvariants of `τ` and the free ones
-        let ⟨subvs, free⟩ : SubvArgs τ.arity × SubvArgs _ :=
-          (S.block default i τ.arity, S.block default (Φ.arity - 1 + τ.arity) _)
-        -- The pinned typed subvariant: `τ`, described by the postconditions of `ςs`
-        ⟨τ.instantiate subvs.tys.toList |>.getD .unit,
-          subvs.ownAssertions ςs free args.fst.snd vals⟩
-      -- Cut out the typed subvariants kept before and after the pinned one
-      let ⟨before, after⟩ :=
-        (S.block default 0 i, S.block default (i + τ.arity) (Φ.arity - 1 - i))
-      -- Insert the pinned typed subvariant between them
-      before.appendUniform (after.consUniform pinnedSubv) |>.reindex default id Φ.arity
-    -- Read `Φ` at its symbolic values, the woven input values and those typed subvariants
-    (Φ.asrt r).at (args.fst.fst.app ownVals) subvs
+    let ownVals := .ofListPad .unit Φ.valArity (weave .unit i keptV.toList rs ps)
+    -- Weave the postconditions of `ςs` into the kept subvariant arguments at the pinned
+    -- parameters
+    let ownSubvs :=
+      let pinnedSubvs := ownAssertions ςs args.fst.snd vals subvs
+      .ofListPad default Φ.valArity (weave default i keptS.toList pinnedSubvs ps)
+    -- Read `Φ` at its symbolic values, the woven input values and the woven subvariant
+    -- arguments
+    (Φ.asrt r).at (args.fst.fst.app ownVals) ownSubvs
 
 /-! ## Specialising a summary -/
 
@@ -133,7 +129,7 @@ def Summary.specialise (ς : Summary)
   -- Bound the lengths of all names of `ς` and of the supplied summaries
   let m := maxNameLen (ς.src.fn.paramNames ++ ςs.flatMap fun ς => ς.src.fn.paramNames)
   -- Specialise the postcondition and the source alike
-  { owned := ς.owned.specialise ς.src.fn.params i τ ςs
+  { owned := ς.owned.specialise ς.src.fn.params i ςs
     fn := (ς.src.specialise m i τ ςs).fn }
 
 end RUXt

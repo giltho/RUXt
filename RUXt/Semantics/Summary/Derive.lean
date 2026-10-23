@@ -125,46 +125,46 @@ theorem FunDecl.summary_wellShaped (φ : FunDecl) (f : Fid) (ςs : Picks)
 derivation it carries. -/
 theorem FunDecl.summary_ownedAt (φ : FunDecl) (f : Fid) (ςs : Picks)
     (Ψ' : φ.Subvariant ςs) (r : Val) (args : TeleArg (φ.summary f ςs Ψ').ownedTele)
-    (S : SubvArgs.{0} (φ.summary f ςs Ψ').src.arity) :
-    (φ.summary f ςs Ψ').ownedAt r args S = (Ψ' r).at args S := rfl
+    (S : SubvArgs.{0} (φ.summary f ςs Ψ').valArity) :
+    (φ.summary f ςs Ψ').ownedAt r args S = (Ψ'.asrt r).at args S := rfl
 
 /-- `FunDecl.summary_ownedAt`, as an equivalence of the heaps the two sides hold of. -/
 theorem FunDecl.hProp_summary_ownedAt (φ : FunDecl) (f : Fid) (ςs : Picks)
     (Ψ' : φ.Subvariant ςs) (r : Val) (args : TeleArg (φ.summary f ςs Ψ').ownedTele)
-    (S : SubvArgs.{0} (φ.summary f ςs Ψ').src.arity) {h : Heap} :
-    HProp h ((φ.summary f ςs Ψ').ownedAt r args S) ↔ HProp h ((Ψ' r).at args S) := Iff.rfl
+    (S : SubvArgs.{0} (φ.summary f ςs Ψ').valArity) {h : Heap} :
+    HProp h ((φ.summary f ςs Ψ').ownedAt r args S) ↔ HProp h ((Ψ'.asrt r).at args S) := Iff.rfl
 
 /-- For the semantic solver, obtaining a subvariant from a derived postcondition is logical
-equivalence, at every result value, every tuple of arguments of the derived summary and every
-tuple of typed subvariants, with the derived postcondition with the input values of the call
-bound. -/
+equivalence, at every result value, every tuple of arguments of the derived summary, every tuple
+of types the call is made at and every tuple of subvariant arguments, with the derived
+postcondition with the input values of the call bound. -/
 theorem semSolver_simplifiesTo {ςs : Picks} {φ : FunDecl}
     {Ψ : ςs.DerivedPost φ.arity} {Φ : φ.Subvariant ςs} :
     Ψ.SimplifiesTo semSolver Φ ↔
       ∀ (r : Val) (args : TeleArg (ςs.teleOf.app (.uniform Val ςs.valArity)))
-        (S : SubvArgs.{0} (φ.arity + ςs.freeArity)),
-        (Φ r).at args S ⊣⊢ .ex fun vs => (Ψ r).at (args.app vs) S := by
+        (T : TyArgs (φ.arity + ςs.freeArity)) (S : SubvArgs.{0} ςs.valArity),
+        (Φ.asrt r).at args S ⊣⊢ .ex fun vs => (Ψ r).at ((args.app vs).app T) S := by
   rw [Picks.DerivedPost.SimplifiesTo, semSolver_simplify]
   constructor
-  · intro h r args S
+  · intro h r args T S
     simpa only [polyAsrt_apply, TeleArg.fst_append, TeleArg.snd_append,
       TeleArg.ulower_uliftArg] using
-      h ((TeleArg.uliftArg (tt := Tele.cons fun _ : Val => _) ⟨r, args⟩).app S)
+      h ((TeleArg.uliftArg (tt := Tele.cons fun _ : Val => _) ⟨r, args.app T⟩).app S)
   · intro h a
     simp only [polyAsrt_apply]
-    exact h _ _ _
+    exact h a.fst.ulower.1 a.fst.ulower.2.fst a.fst.ulower.2.snd a.snd
 
 /-- The postcondition of the summary derived with a subvariant obtained from the derived
 postcondition `Ψ`, applied to the result value and to both tuples of arguments, is `Ψ` with the
-input values of the call existentially bound. -/
+input values of the call existentially bound, at every tuple of types the call is made at. -/
 theorem Picks.DerivedPost.SimplifiesTo.ownedAt {ςs : Picks} {f : Fid} {φ : FunDecl}
     {Ψ : ςs.DerivedPost φ.arity} {Ψ' : φ.Subvariant ςs}
     (h : Ψ.SimplifiesTo semSolver Ψ')
     (r : Val) (args : TeleArg (φ.summary f ςs Ψ').ownedTele)
-    (S : SubvArgs.{0} (φ.arity + ςs.freeArity)) :
+    (T : TyArgs (φ.arity + ςs.freeArity)) (S : SubvArgs.{0} ςs.valArity) :
     (φ.summary f ςs Ψ').ownedAt r args S ⊣⊢
-      .ex fun vs => PolyAsrt.at (Ψ r) (args.app vs) S :=
-  semSolver_simplifiesTo.mp h r args S
+      .ex fun vs => PolyAsrt.at (Ψ r) ((args.app vs).app T) S :=
+  semSolver_simplifiesTo.mp h r args T S
 
 theorem Picks.le_maxNameLen {ςs : Picks} {s : Source} (h : s ∈ ςs.srcs)
     {x : PVar} (hx : x ∈ s.fn.paramNames) : x.length ≤ ςs.maxNameLen := by
@@ -181,9 +181,9 @@ namespace Picks
 
 /-! ### The derived call and its postcondition -/
 
-/-- A call derivable in a *sound* logic is a sound triple: the typed subvariants being
-symbolic values of it, the single derivation covers every tuple of them
-(`uxTriple_poly`). -/
+/-- A call derivable in a *sound* logic is a sound triple: the types the call is made at being
+symbolic values of it, and the triple being parametric on the subvariant arguments, the single
+derivation covers every tuple of them (`uxTriple_poly`). -/
 theorem DerivableCall.uxFrameTriple {ςs : Picks} {L : Logic.{0}} (hL : L.Sound)
     {Λ : Library} {f : Fid} {arity : ℕ} {ε : LExit} {Ψ : ςs.DerivedPost arity}
     (h : ςs.DerivableCall L Λ f ε Ψ) :
@@ -206,75 +206,51 @@ theorem srcs_ok {Λ : Library} {ςs : Picks} (hvalid : ∀ τ ς, (τ, ς) ∈ �
 
 /-! ### Properties of the merge functions -/
 
-/-- The typed subvariant arguments `merge` hands to the head summary `ς`, picked for `τ`: the
-components of the block `T` of the type parameters of the called function at the type
-parameters of `τ`, followed by its own block `own` of free ones. -/
-abbrev headSubvs (τ : TyConsId) (ς : Summary) {arity : ℕ} (T : SubvArgs.{0} arity)
-    (own : SubvArgs.{0} ς.src.freeArity) : SubvArgs.{0} ς.src.arity :=
-  ((T.reindex default (τ.params.getD · 0) τ.arity).appendUniform own).reindex default id
-    ς.src.arity
-
-/-- The head summary of a merge reads the typed subvariant supplied for a type parameter of the
-type constructor it is picked for at the position of that type parameter. -/
-theorem headSubvs_get_param (τ : TyConsId) (ς : Summary) {arity : ℕ} (T : SubvArgs.{0} arity)
-    (own : SubvArgs.{0} ς.src.freeArity) {j : ℕ}
-    (hj : j < τ.arity) (hn : τ.arity + ς.src.freeArity = ς.src.arity) :
-    (headSubvs τ ς T own).get j = T.get (τ.params.getD j 0) := by
-  rw [headSubvs, SubvArgs.get, TeleArg.toList_reindex_id _ _ hn, ← SubvArgs.get,
-    SubvArgs.get_appendUniform_left _ _ hj, SubvArgs.get_reindex hj]
-
-/-- One step of a merge: the tuple of typed subvariants is split into the block of the type
-parameters of the called function and the block of the free ones, the head summary reads its
-arguments off the two blocks (`Picks.headSubvs`), and the remaining summaries are merged at the
-two blocks joined back, with the subvariants of the head summary consumed. -/
+/-- One step of a merge: the head summary reads the first block of the subvariant arguments, and
+the remaining summaries are merged at the remaining subvariant arguments. -/
 theorem merge_cons {X : Type _} (x : X) f (τ : TyConsId) (ς : Summary)
-    (ςs : Picks) {arity : ℕ} (S : SubvArgs.{0} (arity + (ς.src.freeArity + ςs.freeArity)))
+    (ςs : Picks) (S : SubvArgs.{0} (ς.valArity + ςs.valArity))
     (args : TeleArg (tripleTele ((τ, ς) :: ςs))) :
     merge x f ((τ, ς) :: ςs) S args
       = f ς
           (args.snd.splitUniform ςs.size 1).2.1
           args.fst.fst.fst
-          (headSubvs τ ς (S.splitUniform arity _).1
-            ((S.splitUniform arity _).2.splitUniform ς.src.freeArity ςs.freeArity).1)
+          (S.splitUniform ς.valArity ςs.valArity).1
           (args.fst.snd.splitUniform ς.valArity ςs.valArity).1
           (ςs.merge x f
-            ((ς.src.dropSubvArgs (S.splitUniform arity _).1 τ.params).appendUniform
-              ((S.splitUniform arity _).2.splitUniform ς.src.freeArity ςs.freeArity).2)
+            (S.splitUniform ς.valArity ςs.valArity).2
             ((args.fst.fst.snd.app
                 (args.fst.snd.splitUniform ς.valArity ςs.valArity).2).app
               (args.snd.splitUniform ςs.size 1).1)) := rfl
 
-/-- The type arguments of the call on the picked summaries: the types of the typed
-subvariants supplied for the first `arity` type parameters of the derived source, the ones
-belonging to the called function. -/
-def mergeTys (ςs : Picks) {arity : ℕ} (S : SubvArgs.{0} (arity + ςs.freeArity)) :
-    TeleArg ςs.tripleTele → List Ty :=
-  fun _ => TyArgs.tyParams S.tys
+/-- The type arguments of the call on the picked summaries: the types supplied for the first
+`arity` type parameters of the derived source, the ones belonging to the called function. -/
+def mergeTys (ςs : Picks) {arity : ℕ} : TeleArg (ςs.callTele arity) → List Ty :=
+  fun args => TyArgs.tyParams args.snd
 
 /-- The results of the picked summaries: the input values of the call. -/
-def mergeVals (ςs : Picks) {arity : ℕ} (S : SubvArgs.{0} (arity + ςs.freeArity)) :
-    TeleArg ςs.tripleTele → List Val :=
+def mergeVals (ςs : Picks) (S : SubvArgs.{0} ςs.valArity) : TeleArg ςs.tripleTele → List Val :=
   ςs.merge [] (fun _ r _ _ _ rs => r :: rs) S
 
-private theorem mergeVals_length_aux : ∀ (ςs : Picks) {arity : ℕ}
-    (S : SubvArgs.{0} (arity + ςs.freeArity)) (args : TeleArg ςs.tripleTele),
+private theorem mergeVals_length_aux : ∀ (ςs : Picks) (S : SubvArgs.{0} ςs.valArity)
+    (args : TeleArg ςs.tripleTele),
     (ςs.merge [] (fun _ r _ _ _ rs => r :: rs) S args).length = ςs.length
-  | [], _, _, _ => rfl
-  | (τ, ς) :: ςs, _, S, args => by
+  | [], _, _ => rfl
+  | (τ, ς) :: ςs, S, args => by
       rw [merge_cons]
       show (_ :: _).length = _
-      rw [List.length_cons, mergeVals_length_aux ςs _ _, List.length_cons]
+      rw [List.length_cons, mergeVals_length_aux ςs _, List.length_cons]
 
-theorem mergeVals_length (ςs : Picks) {arity : ℕ}
-    (S : SubvArgs.{0} (arity + ςs.freeArity)) (args : TeleArg ςs.tripleTele) :
+theorem mergeVals_length (ςs : Picks) (S : SubvArgs.{0} ςs.valArity)
+    (args : TeleArg ςs.tripleTele) :
     (ςs.mergeVals S args).length = ςs.length :=
   mergeVals_length_aux ςs _ args
 
 /-- The merged call, written with its type and value projections. -/
-theorem mergeCall_eq (ςs : Picks) (f : Fid) {arity : ℕ}
-    (S : SubvArgs.{0} (arity + ςs.freeArity)) (args : TeleArg ςs.tripleTele) :
+theorem mergeCall_eq (ςs : Picks) (f : Fid) {arity : ℕ} (S : SubvArgs.{0} ςs.valArity)
+    (args : TeleArg (ςs.callTele arity)) :
     PolyExpr.at (ςs.mergeCall f) args S =
-      .call f (ςs.mergeTys S args) (Term.ofVals (ςs.mergeVals S args)) := by
+      .call f (ςs.mergeTys args) (Term.ofVals (ςs.mergeVals S args.fst)) := by
   rw [mergeCall, polyExpr_at, mergeTys, mergeVals]
 
 /-! ### Fitting the picked summaries to the parameters of a call -/
@@ -375,183 +351,35 @@ theorem resTys_eq_paramTypes {Λ : Library} (hvalid : ∀ τ ς, (τ, ς) ∈ ς
 
 /-! ### The operational behaviour of the merged source of a call -/
 
-/-- The subvariants a picked summary consumes from the block of the type parameters of the called
-function are those of its parameters in the derived source: a source bound at the selection
-`τ.params` (`Source.selCount`) has, at the component `i` of that block, as many parameters as the
-parameters of the derived source it contributes (`Source.renCons`) carrying `i`. -/
-theorem selCount_eq_count_renCons {Λ : Library} {τ : TyConsId} {ς : Summary}
-    (hς : ς.Valid Λ τ) (hord : ς.src.fn.ty.InAnonOrder) {arity B : ℕ}
-    (hNB : arity ≤ B) {i : ℕ} (hi : i < arity) :
-    ς.src.selCount τ.params i = (ς.src.renCons τ.params B).count (.param i) := by
-  have hK : ς.src.fn.ty.arity = τ.arity := hς.src_ty.arity_eq
-  have hparam : ∀ C ∈ ς.src.fn.paramCons, ∃ k < ς.src.arity, C = .param k :=
-    List.forall_mem_map.mpr hς.typechecks.src_valid.1
-  rw [Source.selCount, Source.renCons, List.count_eq_countP, List.countP_map]
-  refine List.countP_congr fun C hC => ?_
-  obtain ⟨k, hk, rfl⟩ := hparam C hC
-  rw [Function.comp_apply, TyConsId.rename_param,
-    Source.ren_of_inAnonOrder_sel ς.src hord hK τ.params B hk]
-  simp only [beq_iff_eq, TyConsId.param.injEq]
-  split_ifs with hkτ
-  · have hkτ' : k < τ.params.length := hkτ
-    rw [List.getElem?_eq_getElem hkτ', List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hkτ',
-      Option.getD_some, Option.some_inj]
-  · have hkτ' : τ.params.length ≤ k := Nat.le_of_not_lt hkτ
-    rw [List.getElem?_eq_none hkτ']
-    simp only [reduceCtorEq, false_iff]
-    intro heq
-    have heq' : B + (k - τ.arity) = i := heq
-    omega
-
 /-- The picked summaries run their sources one after the other on the input values of the
 call: the resources their postconditions describe are produced by running the sources.  The
-sources are run on any tuple `values'` with the same components as the input values.
-
-The merge is at a tuple `S` of typed subvariants: those of the `arity` type parameters of the called
-function, followed by those of the free type parameters of the picked sources, from the type
-parameter `B` of the derived source on.  They are those of the derived source, `S₀`, with the
-subvariants of the parameters of the summaries already visited consumed (`Source.dropSubvArgs`),
-as many at each component as the offsets `off`. -/
-theorem merge_runs {Λ : Library} {M : ℕ} (S₀ : SubvArgs.{0} M) {arity : ℕ} :
-    ∀ (ςs : Picks) (B : ℕ) (args : TeleArg ςs.teleOf) (S : SubvArgs.{0} (arity + ςs.freeArity))
-      (off : TyConsId → ℕ)
+sources are run on any tuple `values'` with the same components as the input values, each input
+value owning what the subvariant argument at its position in `S` describes, and at the types
+`T₀` of the derived source, from its type parameter `B` on. -/
+theorem merge_runs {Λ : Library} {M : ℕ} (T₀ : RUXt.TyArgs M) :
+    ∀ (ςs : Picks) (B : ℕ) (args : TeleArg ςs.teleOf) (S : SubvArgs.{0} ςs.valArity)
       (values : TeleArg (Tele.uniform Val ςs.valArity))
       (values' : TeleArg (Tele.uniform Val (Source.mergedValArity ςs.srcs)))
       (rvals : TeleArg (Tele.uniform Val ςs.size)) (h : Heap),
       values.toList = values'.toList →
       (∀ τ ς, (τ, ς) ∈ ςs → ς.Valid Λ τ) →
-      (∀ τ ς, (τ, ς) ∈ ςs → ς.src.fn.ty.InAnonOrder) →
-      (∀ τ ς, (τ, ς) ∈ ςs → ∀ i ∈ τ.params, i < arity) →
-      arity ≤ B →
-      (∀ i < arity, S.get i = ⟨(S₀.get i).ty, (S₀.get i).own.drop (off (.param i))⟩) →
-      (∀ j < ςs.freeArity, S.get (arity + j)
-        = ⟨(S₀.get (B + j)).ty, (S₀.get (B + j)).own.drop (off (.param (B + j)))⟩) →
       HProp h (ςs.merge .emp
-        (fun ς r vs Ss rs P => ς.ownedAt r (vs |>.app rs) Ss ∗ P) S
+        (fun ς r vs S rs P => ς.ownedAt r (vs |>.app rs) S ∗ P) S
         (args |>.app values |>.app rvals)) →
-      ∃ g, Source.Runs Λ (fun C => C.ownsAt Λ S₀) S₀.tys ςs.srcs off ςs.sels B args values'
+      ∃ g, Source.Runs Λ T₀ ςs.srcs ςs.sels B args values' S.toList
         (ςs.merge [] (fun _ r _ _ _ rs => r :: rs) S
           (args |>.app values |>.app rvals))
         g h := by
   intro ςs
   induction ςs with
   | nil =>
-    intro B args S off values values' rvals h _ _ _ _ _ _ _ hpost
+    intro B args S values values' rvals h _ _ hpost
     obtain rfl : h = ∅ := hpost
     exact ⟨∅, Source.runs_nil.mpr ⟨rfl, rfl, rfl⟩⟩
   | cons p ςs ih =>
     obtain ⟨τ, ς⟩ := p
-    intro B args S off values values' rvals h hv hvalid hord hτN hNB hS hSF hpost
-    -- The two blocks the step splits the tuple into.
-    set T : SubvArgs.{0} arity := (S.splitUniform arity (ς.src.freeArity + Picks.freeArity ςs)).1
-      with hTdef
-    set F : SubvArgs.{0} (ς.src.freeArity + Picks.freeArity ςs) :=
-      (S.splitUniform arity (ς.src.freeArity + Picks.freeArity ςs)).2 with hFdef
-    have hT : ∀ i < arity, T.get i = ⟨(S₀.get i).ty, (S₀.get i).own.drop (off (.param i))⟩ :=
-      fun i hi => by rw [hTdef, SubvArgs.get_splitUniform_left _ hi]; exact hS i hi
-    have hF : ∀ j < ς.src.freeArity + Picks.freeArity ςs, F.get j
-        = ⟨(S₀.get (B + j)).ty, (S₀.get (B + j)).own.drop (off (.param (B + j)))⟩ :=
-      fun j hj => by rw [hFdef, SubvArgs.get_splitUniform_right]; exact hSF j hj
+    intro B args S values values' rvals h hv hvalid hpost
     have hς : ς.Valid Λ τ := hvalid τ ς List.mem_cons_self
-    have hord₀ : ς.src.fn.ty.InAnonOrder := hord τ ς List.mem_cons_self
-    have hτN' : ∀ i ∈ τ.params, i < arity := hτN τ ς List.mem_cons_self
-    have hK : ς.src.fn.ty.arity = τ.arity := hς.src_ty.arity_eq
-    have hn : τ.arity + ς.src.freeArity = ς.src.arity := by
-      rw [← hK]; exact TyConsId.arity_add_freeArity hς.typechecks.ty_bounded
-    have hparam : ∀ C ∈ ς.src.fn.paramCons, ∃ k < ς.src.arity, C = .param k :=
-      List.forall_mem_map.mpr hς.typechecks.src_valid.1
-    -- The embedding of the type parameters of the head summary: the type parameters of `τ`,
-    -- then a shift of the free ones.
-    set ρ := ς.src.ren τ.params B with hρdef
-    have hρ : ∀ j < ς.src.arity,
-        ρ j = if j < τ.arity then τ.params.getD j 0 else B + (j - τ.arity) :=
-      fun j hj => Source.ren_of_inAnonOrder_sel ς.src hord₀ hK τ.params B hj
-    have hgetD : ∀ j (hj : j < τ.arity), τ.params.getD j 0 = τ.params[j]'hj := fun j hj => by
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj, Option.getD_some]
-    have hτlt : ∀ j < τ.arity, τ.params.getD j 0 < arity := fun j hj => by
-      rw [hgetD j hj]
-      exact hτN' _ (List.getElem_mem _)
-    have hinj : ∀ j < ς.src.arity, ∀ j' < ς.src.arity, ρ j = ρ j' → j = j' := by
-      intro j hj j' hj' hjj
-      have hjj' : @Eq ℕ (ρ j) (ρ j') := hjj
-      rw [hρ j hj, hρ j' hj'] at hjj'
-      split_ifs at hjj' with h1 h2 h2
-      · rw [hgetD j h1, hgetD j' h2] at hjj'
-        exact (List.Nodup.getElem_inj_iff (TyConsId.params_nodup τ)).mp hjj'
-      · have h3 := hτlt j h1
-        rw [hjj'] at h3
-        exact absurd h3 (Nat.not_lt.mpr (le_trans hNB (Nat.le_add_right _ _)))
-      · have h3 := hτlt j' h2
-        rw [← hjj'] at h3
-        exact absurd h3 (Nat.not_lt.mpr (le_trans hNB (Nat.le_add_right _ _)))
-      · have h4 : B + (j - τ.arity) = B + (j' - τ.arity) := hjj'
-        omega
-    -- The typed subvariant arguments the head summary is read at.
-    set Fs := F.splitUniform ς.src.freeArity (Picks.freeArity ςs) with hFs
-    set P := headSubvs τ ς T Fs.1 with hPdef
-    have hPS₀ : ∀ j < ς.src.arity, P.get j
-        = ⟨(S₀.get (ρ j)).ty, (S₀.get (ρ j)).own.drop (off (.param (ρ j)))⟩ := by
-      intro j hj
-      rw [hPdef, headSubvs, SubvArgs.get, TeleArg.toList_reindex_id _ _ hn, ← SubvArgs.get,
-        hρ j hj]
-      split_ifs with h1
-      · rw [SubvArgs.get_appendUniform_left _ _ h1, SubvArgs.get_reindex h1]
-        exact hT _ (hτlt j h1)
-      · obtain ⟨k, rfl⟩ : ∃ k, j = τ.arity + k := ⟨j - τ.arity, by omega⟩
-        rw [SubvArgs.get_appendUniform_right, Nat.add_sub_cancel_left, hFs,
-          SubvArgs.get_splitUniform_left _ (by omega)]
-        exact hF k (by show k < ς.src.freeArity + _; omega)
-    -- The parameters of the head summary are ranked in the derived source from the offsets
-    -- `off`, and read, at the tuple `P`, the very subvariants they are ranked at.
-    have hcoh : ∀ i, TyConsId.param i ∈ ς.src.fn.paramCons → ∀ k g,
-        (TyConsId.selRanks ρ off ς.src.fn.paramCons i)[k]? = some g →
-        ∀ v, (P.get i).get Λ ((fun _ => 0 : TyConsId → ℕ) (.param i) + k) v
-          = (S₀.get (ρ i)).get Λ g v := by
-      intro i hi k g hg v
-      obtain ⟨_, hi', ⟨⟩⟩ := hparam _ hi
-      rw [TyConsId.selRanks_eq_map_range hinj _ off i hi' hparam] at hg
-      obtain ⟨hk, hgk⟩ := List.getElem?_eq_some_iff.mp hg
-      rw [List.getElem_map, List.getElem_range] at hgk
-      subst hgk
-      rw [Nat.zero_add, hPS₀ i hi']
-      simp only [TypedSubvariants.get, List.getElem?_drop]
-    have hpre_eq : ∀ vs : List Val,
-        FunTempl.ownValsAt (fun C => C.ownsAt Λ S₀) off (ς.src.renCons τ.params B) vs
-          = FunTempl.ownValsAt (fun C => C.ownsAt Λ P) (fun _ => 0) ς.src.fn.paramCons vs :=
-      fun vs => FunTempl.ownValsAt_select S₀ P ρ _ vs off (fun _ => 0)
-        (fun C hC => (hparam C hC).imp fun _ h => h.2) hcoh
-    -- The types of `P` are the type arguments the source construction runs the head source at.
-    have htys : P.tys = ς.src.tyArgs τ.params B S₀.tys := by
-      refine TyArgs.ext fun i hi => ?_
-      rw [SubvArgs.get_tys, Source.tyArgs, TyArgs.get_reindex hi, SubvArgs.get_tys, hPS₀ i hi]
-    -- The remaining summaries read the block of the type parameters of the called function with
-    -- the subvariants of the parameters of the head summary consumed, and the remaining free
-    -- ones.
-    have hT' : ∀ i < arity, (ς.src.dropSubvArgs T τ.params).get i
-        = ⟨(S₀.get i).ty, (S₀.get i).own.drop
-            (TyConsId.offAfter off (ς.src.renCons τ.params B) (.param i))⟩ := by
-      intro i hi
-      rw [Source.get_dropSubvArgs _ _ _ hi, hT i hi, List.drop_drop, TyConsId.offAfter,
-        selCount_eq_count_renCons hς hord₀ hNB hi]
-    have hF' : ∀ j < Picks.freeArity ςs, SubvArgs.get Fs.2 j
-        = ⟨(S₀.get (B + ς.src.freeArity + j)).ty, (S₀.get (B + ς.src.freeArity + j)).own.drop
-            (TyConsId.offAfter off (ς.src.renCons τ.params B)
-              (.param (B + ς.src.freeArity + j)))⟩ := by
-      intro j hj
-      rw [hFs, SubvArgs.get_splitUniform_right,
-        hF _ (Nat.add_lt_add_left hj _),
-        show B + (ς.src.freeArity + j) = B + ς.src.freeArity + j by omega,
-        TyConsId.offAfter, Source.renCons,
-        TyConsId.count_map_rename_param_eq_zero _ hparam fun k hk => by
-          rw [Source.ren_of_inAnonOrder_sel ς.src hord₀ hK τ.params B hk]
-          intro heq
-          split_ifs at heq with h1
-          · have h3 := hτlt k h1
-            rw [heq] at h3
-            exact absurd h3 (Nat.not_lt.mpr (by omega))
-          · have heq' : B + (k - τ.arity) = B + ς.src.freeArity + j := heq
-            omega,
-        Nat.add_zero]
     have hw : ς.src.fn.params.length = ς.valArity := hς.wellShaped
     have hfst : (TeleArg.splitUniform ς.src.fn.params.length
           (Source.mergedValArity (srcs ςs)) values').1.toList
@@ -565,46 +393,45 @@ theorem merge_runs {Λ : Library} {M : ℕ} (S₀ : SubvArgs.{0} M) {arity : ℕ
     simp only [TeleArg.fst_append, TeleArg.snd_append] at hpost ⊢
     obtain ⟨h₁, h₂, rfl, hdisj12, hpost1, hpost2⟩ := hpost
     obtain ⟨g₂, hruns2⟩ := ih (B + ς.src.freeArity) args.snd _
-      (TyConsId.offAfter off (ς.src.renCons τ.params B))
       (TeleArg.splitUniform ς.valArity (valArity ςs) values).2
       (TeleArg.splitUniform ς.src.fn.params.length
         (Source.mergedValArity (srcs ςs)) values').2
       (TeleArg.splitUniform (size ςs) 1 rvals).1 h₂ hsnd
-      (fun c' ς' hm => hvalid c' ς' (List.mem_cons_of_mem _ hm))
-      (fun c' ς' hm => hord c' ς' (List.mem_cons_of_mem _ hm))
-      (fun c' ς' hm => hτN c' ς' (List.mem_cons_of_mem _ hm))
-      (by omega)
-      (fun i hi => by rw [SubvArgs.get_appendUniform_left _ _ hi]; exact hT' i hi)
-      (fun j hj => by rw [SubvArgs.get_appendUniform_right]; exact hF' j hj) hpost2
+      (fun c' ς' hm => hvalid c' ς' (List.mem_cons_of_mem _ hm)) hpost2
+    -- The head source is run at the types the source construction runs it at.
     obtain ⟨g₁, hpre1, -, ⟨⟩, hstep1⟩ :=
-      hς.triple_apply _ P (TeleArg.splitUniform (size ςs) 1 rvals).2.1 h₁
-        (by rw [Summary.post_apply]; exact hpost1)
-    rw [Summary.pre_apply, ← hpre_eq] at hpre1
-    rw [Summary.expr_apply, htys] at hstep1
+      hς.triple_apply _ (ς.src.tyArgs τ.params B T₀) _ (TeleArg.splitUniform (size ςs) 1 rvals).2.1
+        h₁ (by rw [Summary.post_apply]; exact hpost1)
+    rw [Summary.pre_apply] at hpre1
+    rw [Summary.expr_apply] at hstep1
     simp only [TeleArg.fst_append, TeleArg.snd_append] at hpre1 hstep1
-    rw [← hfst] at hpre1 hstep1
+    have htake := ownVals_take (TeleArg.splitUniform ς.valArity (valArity ςs) values).1.toList
+      (TeleArg.toList S)
+    rw [TeleArg.toList_length] at htake
+    rw [TeleArg.toList_splitUniform_left ς.valArity (valArity ςs) S, htake, ← hfst] at hpre1
+    rw [← hfst] at hstep1
+    have hdrop : (TeleArg.toList S).drop ς.valArity
+        = (TeleArg.toList S).drop ς.src.fn.params.length := by rw [hw]
+    rw [TeleArg.toList_splitUniform_right ς.valArity (valArity ςs) S, hdrop] at hruns2
     exact ⟨g₁ ∪ g₂, Source.runs_cons.mpr
       ⟨(TeleArg.splitUniform (size ςs) 1 rvals).2.1, _, g₁, g₂, h₁, h₂,
         rfl, rfl, rfl, hdisj12, hpre1, hstep1, hruns2⟩⟩
 
 theorem mergeOwned_runs {Λ : Library} (ςs : Picks) (arity : ℕ)
     (args : TeleArg ςs.teleOf)
-    (S : SubvArgs.{0} (arity + ςs.freeArity))
+    (T : RUXt.TyArgs (arity + ςs.freeArity)) (S : SubvArgs.{0} ςs.valArity)
     (values : TeleArg (Tele.uniform Val ςs.valArity))
     (values' : TeleArg (Tele.uniform Val (Source.mergedValArity ςs.srcs)))
     (rvals : TeleArg (Tele.uniform Val ςs.size)) (h : Heap)
     (hv : values.toList = values'.toList)
     (hvalid : ∀ τ ς, (τ, ς) ∈ ςs → ς.Valid Λ τ)
-    (hord : ∀ τ ς, (τ, ς) ∈ ςs → ς.src.fn.ty.InAnonOrder)
-    (hτN : ∀ τ ς, (τ, ς) ∈ ςs → ∀ i ∈ τ.params, i < arity)
     (hpost : HProp h
-      (PolyAsrt.at ςs.mergeOwned (args |>.app values |>.app rvals) S)) :
-    ∃ g, Source.Runs Λ (fun C => C.ownsAt Λ S) S.tys ςs.srcs (fun _ => 0) ςs.sels arity args values'
+      (PolyAsrt.at ςs.mergeOwned (args |>.app values |>.app rvals |>.app T) S)) :
+    ∃ g, Source.Runs Λ T ςs.srcs ςs.sels arity args values' S.toList
       (ςs.mergeVals S (args |>.app values |>.app rvals)) g h := by
-  rw [mergeOwned, polyAsrt_at] at hpost
+  rw [mergeOwned, polyAsrt_at, TeleArg.fst_append] at hpost
   rw [mergeVals]
-  exact merge_runs S ςs arity args S (fun _ => 0) values values' rvals h hv hvalid hord hτN le_rfl
-    (fun _ _ => rfl) (fun _ _ => rfl) hpost
+  exact merge_runs T ςs arity args S values values' rvals h hv hvalid hpost
 
 end Picks
 
@@ -669,16 +496,6 @@ theorem srcsFit_of_picks : ∀ (ςs : Picks) (params : List (PVar × TyConsId)),
         (fun τ' ς' hm => hv τ' ς' (List.mem_cons_of_mem _ hm))
         (fun τ' ς' hm => ho τ' ς' (List.mem_cons_of_mem _ hm))
         (fun p' hp' => hb p' (List.mem_cons_of_mem _ hp')))
-
-/-- The type constructors the picked summaries are picked for use type parameters of the called
-function only. -/
-theorem params_lt_of_picks (hbounded : φ.Bounded) (hcons : ςs.tyCons = φ.template.paramCons) :
-    ∀ τ ς, (τ, ς) ∈ ςs → ∀ i ∈ τ.params, i < φ.arity := by
-  intro τ ς hm i hi
-  have hτ : τ ∈ ςs.tyCons := List.mem_map_of_mem (f := Prod.fst) hm
-  rw [hcons] at hτ
-  obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hτ
-  exact hbounded.param hp i hi
 
 /-- The template binding the picked summaries around a call is structurally valid whenever the
 summaries it binds are. -/
@@ -805,7 +622,7 @@ the picked summaries own, reproduces the behaviour of the call on the results of
 sources. -/
 theorem callSource_frameStep {Λ : Library} (φ : FunDecl) (f : Fid) (ςs : Picks)
     (args : TeleArg ςs.teleOf)
-    (S : SubvArgs.{0} (φ.arity + ςs.freeArity))
+    (T : RUXt.TyArgs (φ.arity + ςs.freeArity)) (S : SubvArgs.{0} ςs.valArity)
     (values : TeleArg (Tele.uniform Val ςs.valArity))
     (rvals : TeleArg (Tele.uniform Val ςs.size))
     (hF h h' : Heap) (εₛ : Exit)
@@ -815,16 +632,15 @@ theorem callSource_frameStep {Λ : Library} (φ : FunDecl) (f : Fid) (ςs : Pick
     (hdup : φ.paramNames.Nodup) (hlen : ςs.length ≤ φ.paramNames.length)
     (hdisj : hF ##ₘ h)
     (hpost : HProp h
-      (PolyAsrt.at ςs.mergeOwned (args |>.app values |>.app rvals) S))
+      (PolyAsrt.at ςs.mergeOwned (args |>.app values |>.app rvals |>.app T) S))
     (hstep : Λ ⊢ ⟨hF ∪ h |
-      (Expr.call f (S.tys.splitUniform φ.arity ςs.freeArity).1.toList
+      (Expr.call f (T.splitUniform φ.arity ςs.freeArity).1.toList
         (Term.ofVars φ.paramNames)).substs φ.paramNames
         (Term.ofVals (ςs.mergeVals S
         (args |>.app values |>.app rvals)))⟩ ⇓ᵢ ⟨h' | εₛ⟩) :
-    ∃ hp, HProp hp (((φ.callSource f ςs).fn).ownVals (fun C => C.ownsAt Λ S)
-        values.toList)
+    ∃ hp, HProp hp (ownVals values.toList S.toList)
       ∧ hF ##ₘ hp
-      ∧ Λ ⊢ ⟨hF ∪ hp | (((φ.callSource f ςs).fn).body args S.tys).substs
+      ∧ Λ ⊢ ⟨hF ∪ hp | (((φ.callSource f ςs).fn).body args T).substs
           ((φ.callSource f ςs).fn).paramNames (Term.ofVals values.toList)⟩
           ⇓ᵢ ⟨h' | εₛ⟩ := by
   /- The sources of the picked summaries are run on the input values of the call, transported
@@ -836,15 +652,14 @@ theorem callSource_frameStep {Λ : Library} (φ : FunDecl) (f : Fid) (ςs : Pick
   have hv : values.toList = values'.toList := by
     rw [hvalues', TeleArg.toList_transport]
   obtain ⟨g, hruns⟩ :=
-    mergeOwned_runs ςs φ.arity args S values values' rvals h hv hvalid hord
-      (params_lt_of_picks φ ςs hbounded hcons) hpost
+    mergeOwned_runs ςs φ.arity args T S values values' rvals h hv hvalid hpost
   rw [sels_eq_callSels hcons] at hruns
   obtain ⟨hpre, hdisjg, hchain⟩ := Expr.bindSourcesAux_frameStep
     (PVar.freshen_spec (m := max (RUXt.maxNameLen φ.paramNames) ςs.maxNameLen))
-    (fun i hi => Nat.lt_add_right _ (hbounded.2 i hi)) ςs.srcs φ.paramNames (fun _ => 0)
+    (fun i hi => Nat.lt_add_right _ (hbounded.2 i hi)) ςs.srcs φ.paramNames
     φ.arity (Expr.callSels φ)
     (fun types => .call f (TyArgs.tyParams types) (Term.ofVars φ.paramNames))
-    args S.tys values' _ g hF h h' εₛ (srcs_ok hvalid)
+    args T values' _ _ g hF h h' εₛ (srcs_ok hvalid)
     (fun s hs y hy => le_trans (Picks.le_maxNameLen hs hy) (le_max_right _ _))
     (fun y hy => le_trans (RUXt.le_maxNameLen hy) (le_max_left _ _))
     hdup (by rw [length_srcs]; exact hlen)
@@ -857,12 +672,10 @@ theorem callSource_frameStep {Λ : Library} (φ : FunDecl) (f : Fid) (ςs : Pick
   have hparams := callSource_params φ f ςs
     (fun types : RUXt.TyArgs (φ.arity + ςs.freeArity) =>
       .call f (TyArgs.tyParams types) (Term.ofVars φ.paramNames))
-  refine ⟨g, ?_, hdisjg, ?_⟩
-  · rw [FunTempl.ownVals, FunTempl.paramCons_congr hparams]
-    exact hpre
-  · rw [callSource_body_apply φ f ςs (srcsFit_of_picks ςs φ.template.params hcons hvalid hord hbounded.1),
-      FunTempl.paramNames_congr hparams]
-    exact hchain
+  refine ⟨g, hpre, hdisjg, ?_⟩
+  rw [callSource_body_apply φ f ςs (srcsFit_of_picks ςs φ.template.params hcons hvalid hord hbounded.1),
+    FunTempl.paramNames_congr hparams]
+  exact hchain
 
 end FunDecl
 
@@ -922,31 +735,31 @@ theorem source_reachable {L : Logic.{0}} (hL : L.Sound) {Λ : Library} {S : Summ
   refine ⟨(FunDecl.callSource_ty φ f ςs) ▸ TyConsId.Match.refl _,
     φ.callSource_typechecks f ςs hmaps hsafe hvalid hord hcons, ?triple⟩
   case triple =>
-    refine Summary.uxFrameTriple_triple_iff.mpr fun args Ss r h' hΦ => ?_
+    refine Summary.uxFrameTriple_triple_iff.mpr fun args T S r h' hΦ => ?_
     have hux := uxTriple_poly.mp (hcall.uxFrameTriple hL)
     rw [Summary.post_apply] at hΦ
-    obtain ⟨rvals, hΨ⟩ := (hequiv.ownedAt (f := f) r args Ss h').mp hΦ
+    obtain ⟨rvals, hΨ⟩ := (hequiv.ownedAt (f := f) r args T S h').mp hΦ
     set args' : TeleArg (ςs.teleOf.app (Tele.uniform Val ςs.valArity)) := args with hargs'
     have hfst : args'.fst = args.fst := rfl
     have hsnd : args'.snd.toList = args.snd.toList := rfl
-    obtain ⟨h, hpost, εₛ, hε, hstep⟩ := hux _ Ss r h' hΨ
+    obtain ⟨h, hpost, εₛ, hε, hstep⟩ := hux _ S r h' hΨ
     rw [Picks.mergeCall_eq, Picks.mergeTys] at hstep
-    simp only [TyArgs.tyParams] at hstep
+    simp only [TyArgs.tyParams, TeleArg.fst_append, TeleArg.snd_append] at hstep
     have hstep' : Λ ⊢ ⟨∅ ∪ h |
-        (Expr.call f ((SubvArgs.tys Ss).splitUniform φ.arity ςs.freeArity).1.toList
+        (Expr.call f (T.splitUniform φ.arity ςs.freeArity).1.toList
             (Term.ofVars φ.paramNames)).substs φ.paramNames
-          (Term.ofVals (ςs.mergeVals Ss (args'.app rvals)))⟩ ⇓ᵢ ⟨h' | εₛ⟩ := by
+          (Term.ofVals (ςs.mergeVals S (args'.app rvals)))⟩ ⇓ᵢ ⟨h' | εₛ⟩ := by
       rw [PFun.empty_union, Expr.substs_call
         (by rw [Picks.mergeVals_length]; exact hlenγ.symm) hdup]
       exact hstep
     obtain ⟨hp, hpre, -, hchain⟩ := FunDecl.callSource_frameStep φ f ςs
-      args'.fst Ss args'.snd rvals ∅ h h' εₛ hvalid hord hbounded hcons hdup
+      args'.fst T S args'.snd rvals ∅ h h' εₛ hvalid hord hbounded hcons hdup
       (le_of_eq hlenγ) (PFun.disjoint_empty_left _)
       (by simpa only [TeleArg.app_fst_snd] using hpost)
       (by simpa only [TeleArg.app_fst_snd] using hstep')
     rw [PFun.empty_union] at hchain
     simp only [hfst, hsnd] at hpre hchain
-    exact ⟨hp, (Summary.pre_apply_ownVals _ _ _ _).symm ▸ hpre, εₛ, hε,
+    exact ⟨hp, (Summary.pre_apply _ _ _).symm ▸ hpre, εₛ, hε,
       (Summary.expr_apply _ _ _).symm ▸ hchain⟩
 
 end RUXt

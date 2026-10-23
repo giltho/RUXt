@@ -95,12 +95,6 @@ def TeleArg.snd : {tt1 tt2 : Tele.{u}} → TeleArg (tt1.app tt2) → TeleArg tt2
   | Tele.nil, _, arg => arg
   | Tele.cons _, _, arg => TeleArg.snd arg.2
 
-/-- Reassociate an argument tuple for an appended telescope: `a ++ (b ++ c)` becomes
-`(a ++ b) ++ c`.  The arguments stay in the same order. -/
-def TeleArg.assoc {tt1 tt2 tt3 : Tele.{u}} (arg : TeleArg (tt1.app (tt2.app tt3))) :
-    TeleArg ((tt1.app tt2).app tt3) :=
-  (arg.fst.app arg.snd.fst).app arg.snd.snd
-
 /-- Collect the arguments of a uniform value telescope in left-to-right order. -/
 def TeleArg.toList {X : Type _} : {N : ℕ} → TeleArg (Tele.uniform X N) → List X
   | 0, _ => []

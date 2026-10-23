@@ -41,53 +41,49 @@ values, and their results. -/
 def tripleTele (ςs : Picks) : Tele :=
   ςs.teleOf.app (.uniform Val ςs.valArity) |>.app (.uniform Val ςs.size)
 
+/-- The telescope of the triple of the call to a function with `arity` type parameters on the
+picked summaries: that of the call (`Picks.tripleTele`), followed by the types of the type
+parameters of the function and of the free type parameters of the picked summaries. -/
+def callTele (ςs : Picks) (arity : ℕ) : Tele :=
+  ςs.tripleTele.app (.uniform Ty (arity + ςs.freeArity))
+
 /-! ## The triple of the call -/
 
-/-- Fold `f` over the picked summaries of a call to a function with `arity` type parameters, at
-arguments `args` of the telescope of the call and typed subvariants `S` for the type parameters
-of the function followed by the free ones of the picked summaries.  Each summary is given its
-result value, its symbolic values, its typed subvariants and its input values. -/
+/-- Fold `f` over the picked summaries of a call, at arguments `args` of the telescope of the
+call and subvariant arguments `S` for the input values of the picked summaries.  Each summary is
+given its result value, its symbolic values, its subvariant arguments and its input values. -/
 def merge {X : Type _} (x : X)
-    (f : (ς : Summary) → Val → TeleArg ς.src.teleOf → SubvArgs.{0} ς.src.arity →
-      TeleArg (.uniform Val ς.valArity) → X → X) {arity : ℕ} :
-    (ςs : Picks) → SubvArgs.{0} (arity + ςs.freeArity) → TeleArg ςs.tripleTele → X
+    (f : (ς : Summary) → Val → TeleArg ς.src.teleOf → SubvArgs.{0} ς.valArity →
+      TeleArg (.uniform Val ς.valArity) → X → X) :
+    (ςs : Picks) → SubvArgs.{0} ςs.valArity → TeleArg ςs.tripleTele → X
   | [], _, _ => x
-  | ⟨τ, ς⟩ :: (ςs : Picks), S, args =>
+  | ⟨_, ς⟩ :: (ςs : Picks), S, args =>
       -- Take the symbolic values of the head summary
       let syms := args.fst.fst
       -- Split off the input values of the head summary
       let ⟨rs, rets⟩ := args.fst.snd.splitUniform ς.valArity ςs.valArity
+      -- Split off the subvariant arguments of the head summary, alike
+      let ⟨subvs, S⟩ := S.splitUniform ς.valArity ςs.valArity
       -- Take the last result value for the head summary
       let ⟨vals, ⟨v, ⟨⟩⟩⟩ := args.snd.splitUniform ςs.size 1
-      let ⟨subvs, S⟩ :=
-        -- Split the typed subvariants into those of the function `T` and the free ones `F`
-        let ⟨T, F⟩ := S.splitUniform arity (ς.src.freeArity + ςs.freeArity)
-        -- Split off the free typed subvariants of the head summary
-        let ⟨own, F⟩ := F.splitUniform ς.src.freeArity ςs.freeArity
-        -- The head summary reads `T` at the type parameters of `τ`, then its free ones
-        let subvs :=
-          let T := T.reindex default (τ.params.getD · 0) τ.arity
-          T.appendUniform own |>.reindex default id ς.src.arity
-        -- The remaining summaries read `T` without the subvariants the head one consumed
-        (subvs, ς.src.dropSubvArgs T τ.params |>.appendUniform F)
       -- Fold over the remaining summaries, then apply `f` to the head summary
       ςs.merge x f S (syms.snd |>.app rets |>.app vals) |> f ς v syms.fst subvs rs
 
 /-- The precondition of the call: the separating conjunction of the postconditions of the
 picked summaries, each at its own arguments. -/
-def mergeOwned {arity : ℕ} (ςs : Picks) :
-    PolyAsrt (arity + ςs.freeArity) ςs.tripleTele := polyAsrt fun args S =>
-  (ςs.merge .emp fun ς r vs subvs rs P => ς.ownedAt r (vs.app rs) subvs ∗ P) S args
+def mergeOwned {arity : ℕ} (ςs : Picks) : PolyAsrt ςs.valArity (ςs.callTele arity) :=
+  polyAsrt fun args S =>
+    (ςs.merge .emp fun ς r vs subvs rs P => ς.ownedAt r (vs.app rs) subvs ∗ P) S args.fst
 
-/-- The program of the call: `f` at the types of the typed subvariants of its type parameters,
-on the results of the picked summaries. -/
-def mergeCall {arity : ℕ} (ςs : Picks) (f : Fid) :
-    PolyExpr (arity + ςs.freeArity) ςs.tripleTele := polyExpr fun args S =>
-  .call f S.tys.tyParams (Term.ofVals (ςs.merge [] (fun _ r _ _ _ rs => r :: rs) S args))
+/-- The program of the call: `f` at the types of its type parameters, on the results of the
+picked summaries. -/
+def mergeCall {arity : ℕ} (ςs : Picks) (f : Fid) : PolyExpr ςs.valArity (ςs.callTele arity) :=
+  polyExpr fun args S => .call f (TyArgs.tyParams args.snd)
+    (Term.ofVals (ςs.merge [] (fun _ r _ _ _ rs => r :: rs) S args.fst))
 
 /-- A postcondition of the call on the picked summaries, over the telescope of the call. -/
 abbrev DerivedPost (ςs : Picks) (arity : ℕ) : Type 1 :=
-  Val → PolyAsrt (arity + ςs.freeArity) ςs.tripleTele
+  Val → PolyAsrt ςs.valArity (ςs.callTele arity)
 
 /-- The call to `f` on the picked summaries `ςs` has the postcondition `[ε : Ψ]` in the logic
 `L`: the triple from `mergeOwned` through `mergeCall` to `Ψ` is derivable. -/
@@ -133,15 +129,16 @@ def callSource (φ : FunDecl) (f : Fid) (ςs : Picks) : Source where
 /-! ## The subvariant of the derived summary -/
 
 /-- The subvariants of the shape of a call to `φ` on the picked summaries `ςs`: over their
-symbolic values and input values, with the type parameters of `φ` followed by the free ones of
-the picked summaries. -/
-abbrev Subvariant (φ : FunDecl) (ςs : Picks) : Type 1 :=
-  Val → PolyAsrt.{0} (φ.arity + ςs.freeArity)
-    (ςs.teleOf.app (.uniform Val ςs.valArity))
+symbolic values and input values, with one subvariant argument per input value.  They describe
+the source of the call, whose type parameters are those of `φ` followed by the free ones of the
+picked summaries. -/
+structure Subvariant (φ : FunDecl) (ςs : Picks) : Type 1 where
+  /-- The assertion itself, as a function of the result value. -/
+  asrt : Val → PolyAsrt.{0} ςs.valArity (ςs.teleOf.app (.uniform Val ςs.valArity))
 
 /-- A subvariant of the shape of a call, as a plain subvariant. -/
 @[coe] def Subvariant.toSubvariant {φ : FunDecl} {ςs : Picks} (Ψ' : φ.Subvariant ςs) :
-    RUXt.Subvariant := ⟨ςs.teleOf, ςs.valArity, φ.arity + ςs.freeArity, Ψ'⟩
+    RUXt.Subvariant := ⟨ςs.teleOf, ςs.valArity, Ψ'.asrt⟩
 
 set_option synthInstance.checkSynthOrder false in
 /-- A subvariant of the shape of a call is implicitly a plain subvariant. -/
@@ -152,12 +149,13 @@ end FunDecl
 
 /-- The subvariant `Φ` of the derived summary is obtained from the derived postcondition `Ψ`:
 the solver `Θ` reports `Φ` as a simplification of `Ψ` with the input values of the call
-existentially bound. -/
+existentially bound, at every tuple of types the call is made at. -/
 def Picks.DerivedPost.SimplifiesTo {φ : FunDecl} {ςs : Picks}
     (Ψ : ςs.DerivedPost φ.arity) (Θ : Solver) (Φ : φ.Subvariant ςs) : Prop :=
   Θ.Simplify
-    (tt := polyTele _ (.cons fun _ : Val => ςs.teleOf.app (.uniform Val ςs.valArity)))
-    (polyAsrt fun ⟨r, args⟩ S => (Φ r).at args S)
-    (polyAsrt fun ⟨r, args⟩ S => .ex fun vs => (Ψ r).at (args.app vs) S)
+    (tt := polyTele _ (.cons fun _ : Val =>
+      (ςs.teleOf.app (.uniform Val ςs.valArity)).app (.uniform Ty (φ.arity + ςs.freeArity))))
+    (polyAsrt fun ⟨r, args⟩ S => (Φ.asrt r).at args.fst S)
+    (polyAsrt fun ⟨r, args⟩ S => .ex fun vs => (Ψ r).at ((args.fst.app vs).app args.snd) S)
 
 end RUXt

@@ -23,11 +23,12 @@ lake build
   heap, given in two forms — the full semantics `⇓` (`BigStep`) and an instrumented one `⇓ᵢ`
   (`FrameStep`) — together with the frame properties (`frame_addition`, `frame_subtraction`) and
   the relation between the two (`semantics_preservation`).
-* **Assertions and program logics.** A separation-logic assertion language (`Asrt`) with opaque predicates, symbolic
+* **Assertions and program logics.** A separation-logic assertion language (`Asrt`), symbolic
   assertions, programs and triples parametric on the symbolic values bound by a telescope, and
-  triples parametric on *typed subvariants*.  A program logic (`Logic`) is an abstract
+  triples parametric on *subvariant arguments* — one assertion per input value, describing the
+  resources it owns.  A program logic (`Logic`) is an abstract
   derivability relation on triples, sound (`Logic.Sound`) when every triple it derives holds
-  under the under-approximate reading of triples.  A solver (`Solver`) answers satisfiability
+  under the under-approximate reading of triples.  A solver (`Solver`) answers model
   and simplification queries.
 * **Summaries and type spaces.** A summary pairs a subvariant (a postcondition describing some
   inhabitants of a type) with a *source*, a generic function template producing them.  A type
@@ -89,7 +90,7 @@ theorem. All paths below are relative to `RUXt/` and all declarations follow the
 | `Lang/Functions/Library.lean` | Function declarations and libraries. |
 | `Lang/Typechecker.lean` | The typechecker. |
 | `Lang/Semantics.lean` | Heaps and the operational semantics (`⇓` and `⇓ᵢ`), frame properties. |
-| `Model/Logic.lean` | Assertions (`Asrt`), symbolic assertions, programs and triples, typed subvariants and the triples parametric on them, logics (`Logic`) and solvers (`Solver`). |
+| `Model/Logic.lean` | Assertions (`Asrt`), symbolic assertions, programs and triples, subvariant arguments and the triples parametric on them, logics (`Logic`) and solvers (`Solver`). |
 | `Model/Summary/Source.lean` | Sources, and the binding of sources in front of an expression. |
 | `Model/Summary/Basic.lean` | Subvariants, summaries, type spaces, base summaries. |
 | `Model/Summary/Derive.lean` | Deriving a summary from a call on picked summaries. |
@@ -98,8 +99,8 @@ theorem. All paths below are relative to `RUXt/` and all declarations follow the
 | `Model/Refute.lean` | The refutation algorithm: `Library.TryRefute`, `SummCtx.TrySpecialise`, `WfSummCtx`. |
 | `Semantics/Logic/Asrt.lean` | Semantics of assertions (satisfaction, entailment, equivalence) and well-typed programs (`SafeProgram`). |
 | `Semantics/Logic/Basic.lean` | Under-approximate semantics of triples and soundness of a logic. |
-| `Semantics/Logic/Poly.lean` | Semantics of triples parametric on typed subvariants. |
-| `Semantics/Logic/Solver.lean` | The semantic solver `semSolver` and satisfiability of postconditions. |
+| `Semantics/Logic/Poly.lean` | Semantics of triples parametric on subvariant arguments. |
+| `Semantics/Logic/Solver.lean` | The semantic solver `semSolver` and its answers on the model queries of the algorithm. |
 | `Semantics/Summary/Subvariant/*.lean` | Semantics of subvariants and of their specialisation. |
 | `Semantics/Summary/Source/*.lean` | Semantics of sources, of binding sources and of the specialisation of a source. |
 | `Semantics/Summary/Basic.lean` | Validity of summaries and of type spaces; validity of the base summaries. |

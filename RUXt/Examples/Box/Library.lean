@@ -188,51 +188,51 @@ Both `box` and `rebox` allocate a fresh one-cell block and store the input value
 resources owned by the input value are abstracted into the frame `A`. -/
 
 /-- The telescope of the RISL derivations below: one allocated location, the input value,
-the result value of the picked summary and the typed subvariant supplied for the type
-parameter of the call, the small binders being lifted. -/
+the result value of the picked summary, the type supplied for the type parameter of the call and
+the subvariant argument supplied for the input value, the small binders being lifted. -/
 abbrev bTele : Tele.{1} :=
-  [tele (_ : Lifted.{1} Loc) (_ : Lifted.{1} Val) (_ : Lifted.{1} Val) (_ : TypedSubvariants.{0})]
+  [tele (_ : Lifted.{1} Loc) (_ : Lifted.{1} Val) (_ : Lifted.{1} Val) (_ : Lifted.{1} Ty) (_ : Val → Asrt.{0})]
 /-- The telescope of the derivations that mention two allocated locations. -/
 abbrev bTele₂ : Tele.{1} :=
   [tele (_ : Lifted.{1} Loc) (_ : Lifted.{1} Loc) (_ : Lifted.{1} Val) (_ : Lifted.{1} Val)
-    (_ : TypedSubvariants.{0})]
+    (_ : Lifted.{1} Ty) (_ : Val → Asrt.{0})]
 
 /-- Generic RISL derivation for `let l = alloc 1 in let _ = store l rv in l`: it allocates
 the fresh location `l₂`, fills it with `rv` and returns it, framing the resources `A`. -/
-theorem wfSpec_alloc_store (A : Loc → Loc → Val → Val → TypedSubvariants.{0} → Asrt.{0}) :
+theorem wfSpec_alloc_store (A : Loc → Loc → Val → Val → Ty → (Val → Asrt.{0}) → Asrt.{0}) :
     (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc) (v : Lifted.{1} Val)
-        (rv : Lifted.{1} Val) (ts : TypedSubvariants.{0}),
-      ⌈ A l₂.down l₁.down v.down rv.down ts ∗ .emp ⌉
+        (rv : Lifted.{1} Val) (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ A l₂.down l₁.down v.down rv.down T.down s ∗ .emp ⌉
       (Expr.letIn (.named "l") (.alloc (.int 1))
         (.letIn .anon (.store (.var "l") (.val rv.down)) (.var "l")))
-      ⌈ .lok : λₗ r, A l₂.down l₁.down v.down rv.down ts ∗
+      ⌈ .lok : λₗ r, A l₂.down l₁.down v.down rv.down T.down s ∗
           (⌞ r = .loc l₂.down ⌟ ∗ l₂.down ↦ rv.down) ⌉ := by
   -- allocate a fresh block, specialised to the location `l₂` of the telescope
   have Dalloc : (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (_l₁ : Lifted.{1} Loc)
-      (_v : Lifted.{1} Val) (_rv : Lifted.{1} Val) (_ts : TypedSubvariants.{0}),
+      (_v : Lifted.{1} Val) (_rv : Lifted.{1} Val) (_T : Lifted.{1} Ty) (_s : Val → Asrt.{0}),
       ⌈ Asrt.emp ⌉ (Expr.alloc (.int 1))
       ⌈ .lok : λₗ r, ⌞ r = .loc l₂.down ⌟ ∗ l₂.down ↦? ⌉ :=
     .cons (tt := bTele₂) id (fun _ => List.Subset.refl _) (fun _ _ hh => hh)
-      (by rintro r ⟨l₂, l₁, v, rv, ts⟩ h hh; exact ⟨.up l₂.down, hh⟩) (fun _ => rfl)
+      (by rintro r ⟨l₂, l₁, v, rv, T, s⟩ h hh; exact ⟨.up l₂.down, hh⟩) (fun _ => rfl)
       (.reindex (tt := [tele]) (fun _ => PUnit.unit) .alloc)
   -- frame the resources of the input value
   have Dalloc' : (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc)
-      (v : Lifted.{1} Val) (rv : Lifted.{1} Val) (ts : TypedSubvariants.{0}),
-      ⌈ A l₂.down l₁.down v.down rv.down ts ∗ .emp ⌉ (Expr.alloc (.int 1))
-      ⌈ .lok : λₗ r, A l₂.down l₁.down v.down rv.down ts ∗
+      (v : Lifted.{1} Val) (rv : Lifted.{1} Val) (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ A l₂.down l₁.down v.down rv.down T.down s ∗ .emp ⌉ (Expr.alloc (.int 1))
+      ⌈ .lok : λₗ r, A l₂.down l₁.down v.down rv.down T.down s ∗
           (⌞ r = .loc l₂.down ⌟ ∗ l₂.down ↦?) ⌉ :=
-    .frame (tt := bTele₂) (R := fun ⟨l₂, l₁, v, rv, ts, _⟩ => A l₂.down l₁.down v.down rv.down ts) Dalloc
+    .frame (tt := bTele₂) (R := fun ⟨l₂, l₁, v, rv, T, s, _⟩ => A l₂.down l₁.down v.down rv.down T.down s) Dalloc
   -- store the input value into the freshly allocated block
   have Dstore : (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc)
-      (v : Lifted.{1} Val) (rv : Lifted.{1} Val) (ts : TypedSubvariants.{0}),
-      ⌈ (A l₂.down l₁.down v.down rv.down ts ∗ ⌞ Val.loc l₂.down = .loc l₂.down ⌟) ∗ l₂.down ↦? ⌉
+      (v : Lifted.{1} Val) (rv : Lifted.{1} Val) (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ (A l₂.down l₁.down v.down rv.down T.down s ∗ ⌞ Val.loc l₂.down = .loc l₂.down ⌟) ∗ l₂.down ↦? ⌉
       (Expr.store (.val (.loc l₂.down)) (.val rv.down))
-      ⌈ .lok : λₗ r, (A l₂.down l₁.down v.down rv.down ts ∗
+      ⌈ .lok : λₗ r, (A l₂.down l₁.down v.down rv.down T.down s ∗
             ⌞ Val.loc l₂.down = .loc l₂.down ⌟) ∗
           (⌞ r = .unit ⌟ ∗ l₂.down ↦ rv.down) ⌉ := by
     refine .cons (tt := bTele₂) id (fun _ => List.Subset.refl _) ?pre ?post (fun _ => rfl)
       (.frame (tt := bTele₂)
-        (R := fun ⟨l₂, l₁, v, rv, ts, _⟩ => A l₂.down l₁.down v.down rv.down ts)
+        (R := fun ⟨l₂, l₁, v, rv, T, s, _⟩ => A l₂.down l₁.down v.down rv.down T.down s)
         (.reindex (tt := [tele (_ : Lifted.{1} Val) (_ : Lifted.{1} Loc) (_ : Lifted.{1} Val)])
           (tt' := bTele₂)
           (fun ⟨l₂, _, _, rv, _, _⟩ => ⟨.up (Val.loc l₂.down), l₂, rv, PUnit.unit⟩) .store_uninit))
@@ -240,23 +240,23 @@ theorem wfSpec_alloc_store (A : Loc → Loc → Val → Val → TypedSubvariants
     case post => exact fun _ _ _ hh => hProp_star_assoc.mp hh
   -- return the location of the box
   have Dret : (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc)
-      (v : Lifted.{1} Val) (rv : Lifted.{1} Val) (ts : TypedSubvariants.{0}),
-      ⌈ (A l₂.down l₁.down v.down rv.down ts ∗ ⌞ Val.loc l₂.down = .loc l₂.down ⌟) ∗
+      (v : Lifted.{1} Val) (rv : Lifted.{1} Val) (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ (A l₂.down l₁.down v.down rv.down T.down s ∗ ⌞ Val.loc l₂.down = .loc l₂.down ⌟) ∗
           (⌞ Val.unit = .unit ⌟ ∗ l₂.down ↦ rv.down) ⌉
       (Expr.pure (.val (.loc l₂.down)))
-      ⌈ .lok : λₗ r, A l₂.down l₁.down v.down rv.down ts ∗
+      ⌈ .lok : λₗ r, A l₂.down l₁.down v.down rv.down T.down s ∗
           (⌞ r = .loc l₂.down ⌟ ∗ l₂.down ↦ rv.down) ⌉ := by
     refine .cons (tt := bTele₂) id (fun _ => List.Subset.refl _) ?pre ?post
       (fun _ => rfl)
       (.frame (tt := bTele₂)
-        (R := fun ⟨l₂, l₁, v, rv, ts, _⟩ =>
-          (A l₂.down l₁.down v.down rv.down ts ∗ ⌞ Val.loc l₂.down = .loc l₂.down ⌟) ∗
+        (R := fun ⟨l₂, l₁, v, rv, T, s, _⟩ =>
+          (A l₂.down l₁.down v.down rv.down T.down s ∗ ⌞ Val.loc l₂.down = .loc l₂.down ⌟) ∗
             (⌞ Val.unit = .unit ⌟ ∗ l₂.down ↦ rv.down))
         (.reindex (tt := [tele (_ : Lifted.{1} Pure)]) (tt' := bTele₂)
           (fun ⟨l₂, _, _, _, _, _⟩ => ⟨.up (Pure.val (.loc l₂.down)), PUnit.unit⟩) .pure))
     case pre => exact fun _ _ hh => hProp_star_emp_elim hh
     case post =>
-      rintro r ⟨l₂, l₁, v, rv, ts⟩ h hh
+      rintro r ⟨l₂, l₁, v, rv, T, s⟩ h hh
       obtain ⟨ha, hb, rfl, hdisj, hA, hrest⟩ := hh
       obtain ⟨hr, hpt⟩ := hPure_star_elim hrest
       subst hr
@@ -266,12 +266,12 @@ theorem wfSpec_alloc_store (A : Loc → Loc → Val → Val → TypedSubvariants
           hPure_star_intro rfl hpt⟩, ⟨rfl, rfl⟩⟩
   -- sequence the store and the return
   have Dinner : (∅ : SpecCtx.{0}) ⊢ λₗ (l₂ : Lifted.{1} Loc) (l₁ : Lifted.{1} Loc)
-      (v : Lifted.{1} Val) (rv : Lifted.{1} Val) (ts : TypedSubvariants.{0}),
-      ⌈ A l₂.down l₁.down v.down rv.down ts ∗
+      (v : Lifted.{1} Val) (rv : Lifted.{1} Val) (T : Lifted.{1} Ty) (s : Val → Asrt.{0}),
+      ⌈ A l₂.down l₁.down v.down rv.down T.down s ∗
           (⌞ Val.loc l₂.down = .loc l₂.down ⌟ ∗ l₂.down ↦?) ⌉
       (Expr.letIn .anon (.store (.val (.loc l₂.down)) (.val rv.down))
         (.pure (.val (.loc l₂.down))))
-      ⌈ .lok : λₗ r, A l₂.down l₁.down v.down rv.down ts ∗
+      ⌈ .lok : λₗ r, A l₂.down l₁.down v.down rv.down T.down s ∗
           (⌞ r = .loc l₂.down ⌟ ∗ l₂.down ↦ rv.down) ⌉ := by
     refine .cons (tt := bTele₂) id (fun _ => List.Subset.refl _) ?pre
       (fun _ _ _ hh => hh) (fun _ => rfl)
